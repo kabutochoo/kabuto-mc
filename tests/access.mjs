@@ -259,6 +259,10 @@ async function test(engine) {
     await guest.click("#ageYoung");
     await guest.click("#confirmAge");
     await acceptGuardian(guest);
+    const identifier = /MC-[A-F0-9]{10}/;
+    await guest.locator("#number").filter({ hasText: identifier }).waitFor();
+    const guestNumber = (await guest.innerText("#number")).match(identifier)[0];
+    assert.notEqual(guestNumber, number);
     assert.match(
       await guest.innerText("#policy"),
       /試合前後の通話はありません/,
@@ -286,10 +290,13 @@ async function test(engine) {
           .waitFor({ timeout: 135000 });
       await checkSilence([host, guest], true);
     }
-    await guest.click("#safety");
-    await guest.click("[data-reason=abuse]");
-    await guest.getByText("ブロックしました", { exact: true }).waitFor();
-    await host.getByText(/相手が退出/).waitFor();
+    // Exercise receipt rendering in each browser, and both invite roles.
+    const [reporter, reported] =
+      engine === webkit ? [host, guest] : [guest, host];
+    await reporter.click("#safety");
+    await reporter.click("[data-reason=abuse]");
+    await reporter.getByText("ブロックしました", { exact: true }).waitFor();
+    await reported.getByText(/相手が退出/).waitFor();
     const feed = await fetch(origin + "/publish?action=reports", {
       method: "POST",
       headers: { authorization: "Bearer " + secret },
@@ -300,12 +307,14 @@ async function test(engine) {
     const [report] = reports;
     assert.equal(report.reason, "abuse");
     assert.equal(report.status, "open");
-    assert.equal("MC-" + report.to, number);
+    assert.equal("MC-" + report.to, reported === host ? number : guestNumber);
+    assert.equal("MC-" + report.from, reporter === host ? number : guestNumber);
     const receipt = report.id.slice(0, 8).toUpperCase();
-    const message = await guest.innerText("#hint");
+    assert.match(receipt, /^[A-F0-9]{8}$/);
+    const message = await reporter.innerText("#hint");
     assert.ok(message.includes("受付番号 " + receipt));
     assert.ok(message.includes("48時間"));
-    assert(!(await host.innerText("body")).includes(receipt));
+    assert(!(await reported.innerText("body")).includes(receipt));
     for (const p of [host, guest])
       assert.equal(
         await p.evaluate(() => window.captureTrack.readyState),
