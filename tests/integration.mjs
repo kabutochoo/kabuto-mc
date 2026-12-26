@@ -23,6 +23,7 @@ async function open(kind, client = browser) {
   p.on("pageerror", (e) => errors.push(e.message));
   if (library) await p.addInitScript(library.installProbe);
   await p.addInitScript(() => {
+    localStorage.setItem("mcAccess", "v2-adult");
     window.rx = { chat: 0, turn: 0 };
     const make = RTCPeerConnection.prototype.createDataChannel;
     RTCPeerConnection.prototype.createDataChannel = function (...args) {
@@ -58,6 +59,21 @@ async function open(kind, client = browser) {
   if (kind) await p.click("#accept");
   return p;
 }
+async function toggleMute(page, selector) {
+  const button = page.locator(selector);
+  await button.click();
+  assert.equal(await button.getAttribute("aria-pressed"), "true");
+  await button.click();
+  assert.equal(await button.getAttribute("aria-pressed"), "false");
+}
+async function assertNoChat() {
+  // Observe ten 50 ms packet intervals, including any queued after a transition.
+  await pages[0].waitForTimeout(500);
+  for (const p of pages) {
+    assert.equal(await p.evaluate(() => window.rx.chat), 0);
+    assert.equal(await p.evaluate(() => !!window.mic?.enabled), false);
+  }
+}
 const browser = await chromium.launch({
   args: [
     "--disable-audio-output",
@@ -77,22 +93,14 @@ try {
   );
   let b = await open("match");
   for (const p of [a, b]) {
-    await p.waitForFunction(() => window.rx.chat >= 6);
-    assert.match(await p.innerText("#micStatus"), /2人で通話中/);
+    await p.locator("#ready:enabled").waitFor();
+    assert.equal(await p.evaluate(() => window.mic.readyState), "live");
   }
   if ((await a.innerText("#role")).includes("後攻")) [a, b] = [b, a];
   assert.equal(await j.evaluate(() => !!window.openedMic), false);
-  await a.click("#mute");
-  await b.waitForTimeout(350);
-  const rx = await b.evaluate(() => window.rx.chat);
-  await b.waitForTimeout(500);
-  assert.equal(await b.evaluate(() => window.rx.chat), rx);
-  await a.click("#mute");
-  await b.waitForFunction((n) => window.rx.chat > n, rx);
-  assert.equal(await j.evaluate(() => window.rx.chat), 0);
-  console.log(
-    "Two MCs, bidirectional voice, mute, unmute, no judge voice or chat",
-  );
+  await toggleMute(a, "#mute");
+  await assertNoChat();
+  console.log("Both MCs ready, no public lobby chat, judge has no microphone");
   await a.click("#audition");
   await a.getByText("停止", { exact: true }).waitFor();
   await a.click("#audition");
@@ -107,8 +115,17 @@ try {
       (n) => window.rx.turn >= n,
       Math.floor(i / 2) * (library?.turnPackets ?? 450) + 55,
     );
+    const speaker = [a, b][i % 2];
+    assert.equal(await speaker.evaluate(() => window.mic.enabled), true);
+    assert.equal(await listener.evaluate(() => window.mic.enabled), false);
     if (i === 0 && process.env.CAPTURE)
       await listener.screenshot({ path: "tools/ui8/on-stage.png" });
+    if (i < 2) {
+      const peer = "#peer" + i;
+      for (const p of [listener, j]) {
+        if (await p.locator(peer).isVisible()) await toggleMute(p, peer);
+      }
+    }
     console.log(
       "Turn",
       i + 1,
@@ -120,8 +137,7 @@ try {
   await a.getByText("あなたの勝利！").waitFor();
   await b.getByText("相手の勝利").waitFor();
   await j.getByText("先攻の勝利").waitFor();
-  const after = await b.evaluate(() => window.rx.chat);
-  await b.waitForFunction((n) => window.rx.chat > n + 5, after);
+  await assertNoChat();
   for (const p of [a, b, j]) {
     const info = await p.evaluate(() => ({
       rx: window.rx,
@@ -134,7 +150,7 @@ try {
         p === j ? [0, 1, 2, 3] : p === a ? [1, 3] : [0, 2],
       );
     else assert.ok(info.rx.turn > (p === j ? 1730 : 860));
-    if (p === j) assert.equal(info.rx.chat, 0);
+    assert.equal(info.rx.chat, 0);
     console.log(info);
   }
   await a.click("#ready");
@@ -148,7 +164,7 @@ try {
   assert.equal(await b.evaluate(() => mic.readyState), "ended");
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: vote, return to chat, rematch, exit confirmation, forfeit, mic release",
+    "PASS: public battle, turn-only audio, no pre/post chat, vote, rematch, forfeit, mic release",
   );
 } catch (e) {
   for (const p of pages)

@@ -1,21 +1,43 @@
 {
   "expo": {
-    "name": "極戦MCバトル",
+    "name": "カブトMCバトル",
     "icon": "./assets/icon.png",
-    "slug": "gokusen-mc",
+    "slug": "kabuto-mc",
     "version": "1.0.0",
-    "platforms": [
-      "ios",
-      "web"
-    ],
+    "platforms": ["ios", "web"],
     "web": {
       "bundler": "metro"
     },
     "ios": {
       "bundleIdentifier": "com.kabuto-tadou.gokusenmc",
-      "buildNumber": "1",
+      "buildNumber": "2",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "試合前後に相手と通話し、試合では自分の8小節を相手と審査員に届けるために使います。"
+        "NSMicrophoneUsageDescription": "対戦で自分の8小節のラップを相手と審査員に届けます。18歳以上同士の招待対戦では試合前後の通話にも使います。",
+        "CFBundleDevelopmentRegion": "ja",
+        "CFBundleLocalizations": ["ja"],
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "supportsTablet": false,
+      "privacyManifests": {
+        "NSPrivacyTracking": false,
+        "NSPrivacyCollectedDataTypes": [
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeDeviceID",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          },
+          {
+            "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeOtherUserContent",
+            "NSPrivacyCollectedDataTypeLinked": true,
+            "NSPrivacyCollectedDataTypeTracking": false,
+            "NSPrivacyCollectedDataTypePurposes": [
+              "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            ]
+          }
+        ]
       }
     },
     "plugins": [
@@ -23,7 +45,7 @@
         "expo-audio",
         {
           "enableBackgroundPlayback": false,
-          "microphonePermission": "試合前後に相手と通話し、試合では自分の8小節を相手と審査員に届けるために使います。"
+          "microphonePermission": "対戦で自分の8小節のラップを相手と審査員に届けます。18歳以上同士の招待対戦では試合前後の通話にも使います。"
         }
       ]
     ],

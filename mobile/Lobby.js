@@ -43,18 +43,24 @@ export default function Lobby({
               style={styles.logoRow}
               accessible
               accessibilityRole="header"
-              accessibilityLabel="極戦MCバトル"
+              accessibilityLabel="カブトMCバトル"
             >
-              <Text style={styles.logo} allowFontScaling={false}>
-                極戦
+              <Text
+                style={[styles.logo, narrow && { fontSize: 20 }]}
+                allowFontScaling={false}
+              >
+                カブト
               </Text>
               <Text
-                style={[styles.logo, styles.stamp]}
+                style={[styles.logo, styles.stamp, narrow && { fontSize: 20 }]}
                 allowFontScaling={false}
               >
                 MC
               </Text>
-              <Text style={styles.logo} allowFontScaling={false}>
+              <Text
+                style={[styles.logo, narrow && { fontSize: 20 }]}
+                allowFontScaling={false}
+              >
                 バトル
               </Text>
             </View>

@@ -1,6 +1,6 @@
-# 極戦MCバトル
+# カブトMCバトル
 
-[Safariで開く](https://gokusen-mc.kabuto-masaya.chatgpt.site)　·　[サポート](https://gokusen-mc.kabuto-masaya.chatgpt.site/support)　·　[プライバシー](https://gokusen-mc.kabuto-masaya.chatgpt.site/privacy)
+[Safariで開く](https://kabuto-mc.kabuto-masaya.chatgpt.site)　·　[サポート](https://kabuto-mc.kabuto-masaya.chatgpt.site/support)　·　[プライバシー](https://kabuto-mc.kabuto-masaya.chatgpt.site/privacy)
 
 iPhone向けの音声MCバトルです。黒と黄色のホームから、オンライン対戦、招待、審査、ひとり練習、1台での交互練習を選べます。
 
@@ -12,11 +12,13 @@ iPhone向けの音声MCバトルです。黒と黄色のホームから、オン
 ## 使い方
 
 1. 「対戦相手を探す」から参加します。友達と対戦する場合は「友達と対戦」でルームを作り、招待リンクを共有します。相手が参加する前のリンクは3分で失効します。
-2. マッチ成立後にマイクを許可すると、2人の通話が始まります。ハウリングを防ぐためイヤホンを推奨します。通話はミュートまたは退出で止められます。
+2. 初回のオンライン参加時に年齢区分を申告し、規約を確認します。18歳未満の方は保護者本人の同意が必要です。招待・対戦・審査とも同じ年齢区分の人同士で行います。申告内容や本人の身元を認証する機能はありません。
 3. 両者が「準備完了」を押すと、4拍のカウントから8小節ずつ交互に2本、合計4ターン進みます。自分の番だけ声がビートと一緒に届きます。
-4. オンライン対戦の開始前に審査員が1名まで参加できます。審査員には試合前後の会話は届きません。試合後45秒以内に投票がなければ判定なしです。結果表示後にMC同士の通話が再開します。
+4. オンライン対戦の開始前に審査員が1名まで参加できます。審査員には試合前後の会話は届きません。試合後45秒以内に投票がなければ判定なしです。18歳以上同士の招待対戦だけ、マイクの許可後に試合前と終了後も通話できます。
 
-迷惑行為があれば「通報・ブロック」で退出できます。端末上のデータを消去するとブロックが解除されることがあります。プロフィール、音量、直近50件の戦歴は各端末内に保存します。SafariとiOSアプリの戦歴は別々です。
+相手を「消音」すると、そのMCの音声とビートが同時に止まります。「通報・ブロック」で退出し、受付番号を控えてください。運営は原則48時間以内に確認します。設定の「利用区分とMC番号」から同意撤回とMC番号の確認ができます。端末上のデータを消去するとブロックが解除されることがあります。プロフィール、音量、直近50件の戦歴は各端末内に保存します。SafariとiOSアプリの戦歴は別々です。
+
+[利用規約・対戦ルール](https://kabuto-mc.kabuto-masaya.chatgpt.site/terms) を公開しています。管理画面の「通報履歴」では、受付番号・MC番号を検索し、対応済みへの変更、利用停止と解除を行えます。通報の詳細は対応済みから30日経過後の次の処理で削除し、ブロック・利用停止は解除まで維持します。
 
 ## ビートの追加と停止
 
@@ -63,6 +65,7 @@ npx expo run:ios
 ```sh
 npm run check
 npm run test:library
+npm run test:safety
 npm test
 MIXED=1 npm run test:call
 TEST_LIBRARY=1 npm run test:call
@@ -74,4 +77,4 @@ TEST_LIBRARY=1 npm run test:call
 
 - 別回線のiPhone同士でのマイク許可、Bluetoothイヤホン、音の遅れ、ミュート、着信後の復帰、退出時のマイク解放。
 - WebRTCはSTUNを利用し、TURN中継は未構成です。直接通信を制限する回線では接続できない場合があります。現行版は同時参加上限64人の小規模テスト向けです。
-- App Store未提出です。公開配信に向けて、不適切な発言の防止や通報後の運用を含めて[App Reviewガイドラインの1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content)を確認してください。
+- App Storeの一般公開審査は未提出です。音声の事前判定はありません。公開配信に向けて、不適切な発言の防止や通報後の運用を含めて[App Reviewガイドラインの1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content)を確認してください。

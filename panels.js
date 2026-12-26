@@ -175,8 +175,8 @@ export function showPanel(page, { profile, update, join, preview, practice }) {
         "「対戦相手を探す」で1対1の相手を探します。友達とは「友達と対戦」から招待します。",
       ],
       [
-        "2人で通話",
-        "マイクを許可すると、試合前と判定後はMC同士で話せます。イヤホンがおすすめです。",
+        "マイクを準備",
+        "通常は自分の8小節だけ声が届きます。18歳以上同士の招待対戦では、試合前後も話せます。",
       ],
       [
         "8小節ずつ交代",
@@ -187,8 +187,12 @@ export function showPanel(page, { profile, update, join, preview, practice }) {
         "試合中は自分の番だけ、声が相手と審査員に届きます。審査員は試合後45秒以内に投票します。",
       ],
       [
+        "年齢と安全",
+        "18歳未満と18歳以上は別々に対戦・審査します。18歳未満のオンライン参加には保護者の同意が必要です。",
+      ],
+      [
         "迷惑行為への対応",
-        "個人情報は話さず、困ったときは「通報・ブロック」を使ってください。",
+        "個人情報は話さず、「消音」で相手の音を止めて「通報・ブロック」を使ってください。",
       ],
     ];
     body.append(
@@ -219,7 +223,9 @@ export function showPanel(page, { profile, update, join, preview, practice }) {
     body.append(
       group(label),
       group(
+        link("利用区分とMC番号", "/?access"),
         route("遊び方", "help"),
+        link("利用規約・対戦ルール", "/terms"),
         link("ビート管理（管理者専用）", "/?admin"),
         link("サポート", "/support"),
         link("プライバシーポリシー", "/privacy"),
@@ -256,7 +262,7 @@ export function showPanel(page, { profile, update, join, preview, practice }) {
         dismiss();
         join("");
       }),
-      hint("作成した招待リンクは、対戦相手だけに共有してください。"),
+      hint("招待は同じ年齢区分の友達だけに送ってください。"),
       form,
     );
   }

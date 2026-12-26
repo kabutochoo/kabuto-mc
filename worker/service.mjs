@@ -3,10 +3,11 @@ import { infoPage } from "./info.mjs";
 const out = (data, status = 200) =>
   Response.json(data, { status, headers: { "cache-control": "no-store" } });
 const track = { id: "midnight", title: "MIDNIGHT", bpm: 96 };
-const trackId =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const maxUpload = 16 * 1024 * 1024;
 const maxIdle = 30000;
+const reviewWindow = 48 * 60 * 60 * 1000;
+const retention = 30 * 24 * 60 * 60 * 1000;
 const expired = (room, time) =>
   Number.isFinite(room.until) && room.until < time;
 function activeRoom(room, users, time) {
@@ -89,6 +90,127 @@ function audioType(bytes) {
     return "audio/mpeg";
   return null;
 }
+function newReportId(prefixes) {
+  let id;
+  do id = crypto.randomUUID();
+  while (prefixes.has(id.slice(0, 8)));
+  prefixes.add(id.slice(0, 8));
+  return id;
+}
+function pruneHistory(state, now) {
+  for (const [key, receipt] of Object.entries(state.retired ?? {}))
+    if (receipt.until <= now) delete state.retired[key];
+  for (const [pair, report] of Object.entries(state.blocks)) {
+    if (report === true) continue;
+    const completed = report.reason === "block" ? report.at : report.reviewedAt;
+    if (!Number.isFinite(completed) || now - completed < retention) continue;
+    if (report.reason !== "block" && report.status !== "resolved") continue;
+    const ban = state.suspensions?.[report.to];
+    if (ban && ban.id === report.id) {
+      // Keep the device restriction independently of the deleted receipt.
+      state.suspensions[report.to] = {
+        id: crypto.randomUUID(),
+        at: ban.at,
+        standalone: true,
+      };
+    }
+    // Only the unordered pair remains. Never recreate a report from this flag.
+    state.blocks[pair] = true;
+  }
+}
+function moderationRecords(state) {
+  const items = Object.values(state.blocks).filter((r) => r !== true);
+  for (const [to, ban] of Object.entries(state.suspensions ?? {})) {
+    if (ban.standalone)
+      items.push({
+        id: ban.id,
+        at: ban.at,
+        to,
+        reason: "suspension",
+        status: "resolved",
+        version: 1,
+      });
+  }
+  return items;
+}
+function reportPrefixes(state) {
+  return new Set(moderationRecords(state).map((r) => r.id?.slice(0, 8)));
+}
+function reportList(state) {
+  const prefixes = reportPrefixes(state);
+  const reports = moderationRecords(state);
+  // The first authenticated read also assigns stable IDs to older records.
+  for (const r of reports) {
+    r.id ??= newReportId(prefixes);
+    r.status ??= r.reason === "block" ? "resolved" : "open";
+    r.version ??= 1;
+  }
+  const short = (tag) => tag.slice(0, 10).toUpperCase();
+  return reports
+    .sort((a, b) => b.at - a.at)
+    .filter(
+      (r, index) =>
+        index < 100 || r.status === "open" || state.suspensions?.[r.to],
+    )
+    .map((r) => ({
+      id: r.id,
+      receipt: r.reason === "block" || r.reason === "suspension" ? null : r.id,
+      at: r.at,
+      from: r.from ? short(r.from) : null,
+      to: short(r.to),
+      reason: r.reason,
+      status: r.status,
+      reviewedAt: r.reviewedAt ?? null,
+      dueAt: r.status === "open" ? r.at + reviewWindow : null,
+      suspended: !!state.suspensions?.[r.to],
+      version: r.version,
+      history: r.history ?? [],
+    }));
+}
+function moderate(state, { id, action, version }) {
+  const reports = moderationRecords(state);
+  const report = reports.find((r) => r.id === id);
+  if (!report) return out({}, 404);
+  if (
+    report.reason === "block" ||
+    (report.reason === "suspension" && action !== "restore")
+  )
+    return out({}, 403);
+  if (report.version !== version) return out({}, 409);
+  const at = Date.now();
+  const target = report.to;
+  const affected = new Set([report]);
+  if (action === "suspend" || action === "restore") {
+    const suspensions = (state.suspensions ??= {});
+    const current = suspensions[target];
+    if (action === "suspend") {
+      if (current) return out({}, 409);
+      suspensions[target] = { id, at };
+      report.status = "resolved";
+      report.reviewedAt = at;
+      const { drop } = lifecycle(state, at);
+      for (const [sid, user] of Object.entries(state.users)) {
+        if (user.tag === target) drop(sid, 4002, { code: 4005 });
+      }
+    } else {
+      if (!current) return out({}, 409);
+      delete suspensions[target];
+      const source = reports.find((r) => r.id === current.id);
+      if (source) affected.add(source);
+    }
+    // Invalidate stale admin views even when another report led to the action.
+    for (const r of reports)
+      if (r.to === target) r.version = (r.version ?? 1) + 1;
+  } else {
+    const status = action === "resolve" ? "resolved" : "open";
+    if (report.status === status) return out({}, 409);
+    report.status = status;
+    report.reviewedAt = status === "resolved" ? at : null;
+    report.version++;
+  }
+  for (const r of affected) (r.history ??= []).push({ at, action });
+  return { ok: true };
+}
 async function publish(req, env, action) {
   const key = /^Bearer ([!-~]{20,128})$/i.exec(
     req.headers.get("authorization") ?? "",
@@ -102,16 +224,12 @@ async function publish(req, env, action) {
   ) {
     return out({}, 403);
   }
-  if (action === "list" || action === "reports") {
+  if (action === "reports") return update(env.DB, reportList);
+  if (action === "list") {
     const state = await readArena(env.DB);
-    if (action === "list") return out(Object.values(state.tracks ?? {}));
-    return out(
-      Object.values(state.blocks)
-        .sort((a, b) => b.at - a.at)
-        .slice(0, 100),
-    );
+    return out(Object.values(state.tracks ?? {}));
   }
-  if (action === "toggle") {
+  if (action === "toggle" || action === "moderate") {
     const bytes = await readLimited(req, 2048);
     if (!bytes) return out({}, 413);
     let change;
@@ -121,9 +239,23 @@ async function publish(req, env, action) {
       return out({}, 400);
     }
     const { id, enabled } = change ?? {};
+    if (action === "moderate") {
+      if (
+        typeof id !== "string" ||
+        !uuid.test(id) ||
+        !Number.isSafeInteger(change.version) ||
+        change.version < 1 ||
+        !["resolve", "reopen", "suspend", "restore"].includes(change.action) ||
+        Object.keys(change).some(
+          (k) => !["id", "version", "action"].includes(k),
+        )
+      )
+        return out({}, 400);
+      return update(env.DB, (state) => moderate(state, change));
+    }
     if (
       typeof id !== "string" ||
-      !trackId.test(id) ||
+      !uuid.test(id) ||
       typeof enabled !== "boolean"
     )
       return out({}, 400);
@@ -144,7 +276,7 @@ async function publish(req, env, action) {
   const { id, title, bpm } = meta ?? {};
   if (
     typeof id !== "string" ||
-    !trackId.test(id) ||
+    !uuid.test(id) ||
     typeof title !== "string" ||
     !title.trim() ||
     [...title].length > 40 ||
@@ -194,25 +326,44 @@ async function beatFile(env, id) {
     },
   });
 }
-async function admission(command) {
+async function admission(command, consent) {
   const match = /^(find|judge) ([a-f0-9]{32})$/.exec(command);
-  if (match) return { role: match[1], tag: await hash(match[2]) };
   const invite = /^(create|join) ([a-f0-9]{32}) ([a-f0-9]{32})$/.exec(command);
-  if (invite)
-    return { role: invite[1], room: invite[2], tag: await hash(invite[3]) };
-  return null;
+  if (!match && !invite) return null;
+  const token = match ? match[2] : invite[3];
+  const cohort = consent === "v2-adult" ? "adult" : "minor";
+  const seal = (group) => hash("group-v2/" + group + "/" + token);
+  const [tag, groupSeal, conflict] = await Promise.all([
+    hash(token),
+    seal(cohort),
+    seal(cohort === "adult" ? "minor" : "adult"),
+  ]);
+  return {
+    role: match ? match[1] : invite[1],
+    room: invite?.[2],
+    tag,
+    cohort,
+    groupSeal,
+    conflict,
+  };
 }
-function transact(state, me, cmds, ack, time, entry, seq) {
-  const { users, rooms, blocks } = state;
+function lifecycle(state, time) {
+  const { users, rooms } = state;
   // A keepalive cancellation can overtake the initial POST. Retain a bounded
-  // receipt without device data so delayed requests cannot recreate the call.
+  // receipt so delayed requests cannot recreate the call. Only a short-lived
+  // digest, never the tag or group label, guards against immediate group changes.
   const retired = (state.retired ??= {});
-  for (const [key, receipt] of Object.entries(retired))
-    if (receipt.until < time) delete retired[key];
   function retire(key, result) {
     const keys = Object.keys(retired);
     if (keys.length >= 128) delete retired[keys[0]];
-    retired[key] = { result, until: time + maxIdle };
+    const user = users[key];
+    retired[key] = {
+      result,
+      until: time + maxIdle,
+      groupSeal:
+        user && time - user.seen < maxIdle * 2 ? user.groupSeal : undefined,
+    };
+    delete users[key];
     return result;
   }
   function emit(key, event) {
@@ -254,14 +405,34 @@ function transact(state, me, cmds, ack, time, entry, seq) {
       delete rooms[p.room];
       for (const k of r.ids)
         if (k !== key && users[k]) {
-          users[k].room = null;
-          users[k].closed =
-            code === 4100 && k === r.ids[2] ? 4101 + r.ids.indexOf(key) : code;
+          retire(k, {
+            code:
+              code === 4100 && k === r.ids[2]
+                ? 4101 + r.ids.indexOf(key)
+                : code,
+          });
         }
     }
-    delete users[key];
     return retire(key, receipt);
   }
+  return { retired, retire, emit, all, lobby, finish, drop };
+}
+function expireSessions(state, time) {
+  const { drop, finish } = lifecycle(state, time);
+  for (const [k, p] of Object.entries(state.users ?? {}))
+    if (state.users[k] && time - p.seen > maxIdle) drop(k);
+  for (const r of Object.values(state.rooms ?? {}))
+    if (expired(r, time)) {
+      if (r.index === 4) finish(r);
+      else drop(r.ids[0], 4004, { code: 4004 });
+    }
+}
+function transact(state, me, cmds, ack, time, entry, seq) {
+  const { users, rooms, blocks } = state;
+  const { retired, retire, emit, all, lobby, finish, drop } = lifecycle(
+    state,
+    time,
+  );
   function step(r) {
     ++r.index;
     r.start = time;
@@ -279,7 +450,10 @@ function transact(state, me, cmds, ack, time, entry, seq) {
   }
   function free(a, b) {
     return (
-      users[a].tag !== users[b].tag && !blocks[pair(users[a].tag, users[b].tag)]
+      !!users[a].cohort &&
+      users[a].cohort === users[b].cohort &&
+      users[a].tag !== users[b].tag &&
+      !blocks[pair(users[a].tag, users[b].tag)]
     );
   }
   function assign(ids, roomId, auto) {
@@ -288,34 +462,32 @@ function transact(state, me, cmds, ack, time, entry, seq) {
     const r = (rooms[roomId] = {
       ids,
       auto,
+      cohort: users[ids[0]].cohort,
       track: pool.length
         ? pool[Math.floor(Math.random() * pool.length)]
         : track,
       index: -1,
     });
-    // Only an unclaimed invitation expires. Paired MCs may talk until either leaves.
+    // The invitation deadline no longer applies once the guest has joined.
     if (ids.length === 1) r.until = time + 180000;
     ids.forEach((k) => (users[k].room = roomId));
     lobby(r);
   }
-  for (const [k, p] of Object.entries(users))
-    if (time - p.seen > maxIdle) drop(k);
-  for (const r of Object.values(rooms))
-    if (expired(r, time)) {
-      if (r.index === 4) finish(r);
-      else drop(r.ids[0], 4004, { code: 4004 });
-    }
   if (retired[me]) return retired[me].result;
   let p = users[me];
+  if (p && entry && p.tag !== entry.tag) return { code: 4003 };
+  if (p && entry && p.cohort !== entry.cohort) return { code: 4006 };
   if (p?.closed) {
-    delete users[me];
     return retire(me, { code: p.closed });
   }
   if (!p) {
     if (cmds[0] === "bye" || cmds[0] === "forfeit")
       return retire(me, { code: 4002 });
     if (!entry) return { code: 4002 };
-    const { role, room: k, tag } = entry;
+    const { role, room: k, tag, cohort } = entry;
+    if (state.suspensions?.[tag]) return { code: 4005 };
+    if (Object.values(retired).some((old) => old.groupSeal === entry.conflict))
+      return { code: 4006 };
     const active = Object.values(users).filter((x) => !x.closed);
     if (active.length >= 64) return { code: 4010 };
     if (active.some((x) => x.tag === tag)) return { code: 4003 };
@@ -323,6 +495,8 @@ function transact(state, me, cmds, ack, time, entry, seq) {
       (role === "join" &&
         (rooms[k]?.ids.length !== 1 ||
           rooms[k].auto ||
+          rooms[k].cohort !== cohort ||
+          users[rooms[k].ids[0]].cohort !== cohort ||
           blocks[pair(tag, users[rooms[k].ids[0]].tag)])) ||
       (role === "create" && rooms[k])
     )
@@ -330,6 +504,8 @@ function transact(state, me, cmds, ack, time, entry, seq) {
     p = users[me] = {
       role,
       tag,
+      cohort,
+      groupSeal: entry.groupSeal,
       last: 0,
       rtcCount: 0,
       log: [],
@@ -363,11 +539,18 @@ function transact(state, me, cmds, ack, time, entry, seq) {
         }
       }
       for (const [rid, r] of Object.entries(rooms)) {
-        if (!r.auto || r.ids.length !== 2 || r.index !== -1 || r.finished)
+        if (
+          !r.auto ||
+          !r.cohort ||
+          r.ids.length !== 2 ||
+          r.index !== -1 ||
+          r.finished
+        )
           continue;
         const j = Object.keys(users).find(
           (x) =>
             users[x].role === "judge" &&
+            users[x].cohort === r.cohort &&
             !users[x].closed &&
             !users[x].room &&
             r.ids.every((y) => free(x, y)),
@@ -420,13 +603,22 @@ function transact(state, me, cmds, ack, time, entry, seq) {
           continue;
         }
         const to = users[target].tag;
+        const id = newReportId(reportPrefixes(state));
+        const onlyBlock = match[1] === "block";
         blocks[pair(p.tag, to)] = {
+          id,
           at: time,
           from: p.tag,
           to,
           reason: match[1],
+          status: onlyBlock ? "resolved" : "open",
+          version: 1,
         };
-        return drop(me, 4002, { blocked: true });
+        return drop(
+          me,
+          4002,
+          onlyBlock ? { blocked: true } : { blocked: true, receipt: id },
+        );
       }
       if (!r) continue;
       const i = r.ids.indexOf(me);
@@ -475,10 +667,13 @@ async function update(db, func) {
     const state = row
       ? JSON.parse(row.body)
       : { users: {}, rooms: {}, blocks: {} };
+    const now = Date.now();
+    pruneHistory(state, now);
+    expireSessions(state, now);
     const result = func(state);
-    if (result instanceof Response) return result;
+    const response = () => (result instanceof Response ? result : out(result));
     const body = JSON.stringify(state);
-    if (body === row?.body) return out(result);
+    if (body === row?.body) return response();
     const saved = await (
       row
         ? db
@@ -486,7 +681,7 @@ async function update(db, func) {
             .bind(body, row.rev)
         : db.prepare("INSERT OR IGNORE INTO arena VALUES (1,1,?)").bind(body)
     ).run();
-    if (saved.meta.changes) return out(result);
+    if (saved.meta.changes) return response();
   }
   return out({ retry: true }, 503);
 }
@@ -494,7 +689,7 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url),
       path = url.pathname;
-    if (path === "/privacy" || path === "/support") return infoPage(path);
+    if (["/privacy","/support","/terms"].includes(path)) return infoPage(path);
     if (path === "/" || path === "/booth.js")
       return new Response(path === "/" ? HTML : WORKLET, {
         headers: {
@@ -515,7 +710,7 @@ export default {
       path.endsWith(".m4a")
     ) {
       const id = path.slice(7, -4);
-      if (trackId.test(id)) return beatFile(env, id);
+      if (uuid.test(id)) return beatFile(env, id);
     }
     if (path === "/health" && req.method === "GET") {
       const state = await readArena(env.DB);
@@ -524,11 +719,11 @@ export default {
     if (path !== "/session" || req.method !== "POST") return out({}, 404);
     if (!req.headers.get("content-type")?.startsWith("application/json"))
       return out({}, 400);
-    const raw = await req.text();
-    if (raw.length > 32000) return out({}, 413);
+    const raw = await readLimited(req, 32000);
+    if (!raw) return out({}, 413);
     let batch;
     try {
-      batch = JSON.parse(raw);
+      batch = JSON.parse(new TextDecoder().decode(raw));
     } catch {
       return out({}, 400);
     }
@@ -545,7 +740,13 @@ export default {
       seq < 1
     )
       return out({}, 400);
-    const entry = seq === 1 ? await admission(cmds[0]) : null;
+    if (
+      seq === 1 &&
+      /^(find|judge|create|join)(?: |$)/.test(cmds[0]) &&
+      !["v2-adult", "v2-minor-guardian"].includes(batch.consent)
+    )
+      return out({ code: 4006 });
+    const entry = seq === 1 ? await admission(cmds[0], batch.consent) : null;
     if (seq === 1 && !entry)
       return out({ code: /^(create|join) /.test(cmds[0]) ? 4001 : 4002 });
     return update(env.DB, (s) =>

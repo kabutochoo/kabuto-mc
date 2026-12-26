@@ -384,3 +384,38 @@ dialog.modal {
 #track button {
   flex: none;
 }
+#listen {
+  display: flex;
+  gap: 10px;
+}
+#listen button {
+  color: var(--yellow);
+  flex: 1;
+  font-size: 14px;
+  background: var(--panel);
+  border-radius: 14px;
+}
+#listen button[aria-pressed="true"] {
+  color: #ffb7ad;
+  outline: 1px solid #994b3e;
+}
+#number {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--muted);
+}
+#rules {
+  overflow-y: auto;
+}
+#rules h2 {
+  font-size: 22px;
+}
+@media (max-height: 750px) {
+  #rules p {
+    font-size: 14px;
+    margin: 10px 0;
+  }
+  #arena {
+    gap: 7px;
+  }
+}

@@ -19,22 +19,34 @@ function setup(t) {
     assert.equal(res.headers.get("cache-control"), "no-store");
     assert.deepEqual(await res.json(), { online: true, players, battles });
   }
-  async function post(sid, seq, cmds, ack = 0) {
+  async function post(
+    sid,
+    seq,
+    cmds,
+    ack = 0,
+    options = { consent: "v2-adult" },
+  ) {
     const req = new Request(base + "/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sid, cmds, ack, seq }),
+      body: JSON.stringify({ sid, cmds, ack, seq, ...options }),
     });
     const res = await worker.fetch(req, env);
     assert.equal(res.status, 200);
     return res.json();
   }
-  function player(key = token()) {
+  function player(key = token(), consent = "v2-adult") {
     const sid = token();
     let seq = 0;
     let ack = 0;
     const request = async (...cmds) => {
-      const reply = await post(sid, ++seq, cmds, ack);
+      const reply = await post(
+        sid,
+        ++seq,
+        cmds,
+        ack,
+        seq === 1 ? { consent } : {},
+      );
       if (reply.events?.length) ack = reply.events.at(-1)[0];
       return reply;
     };
@@ -149,7 +161,7 @@ test("Worker excludes stale sessions before the next session write", async (t) =
   await health(0, 0);
 });
 
-test("MCs keep talking before and after a judged battle, then rematch without the judge", async (t) => {
+test("MCs remain paired before and after a judged battle, then rematch without the judge", async (t) => {
   const { judge, mc, start, advance, health, linger, read } = await lobby(t);
   await linger([...mc, judge], 240);
   await health(3, 0);
@@ -175,7 +187,7 @@ test("MCs keep talking before and after a judged battle, then rematch without th
   await health(2, 1);
 });
 
-test("Judge withdrawal during voting returns both MCs to a lasting call", async (t) => {
+test("Judge withdrawal during voting keeps both MCs in the room", async (t) => {
   const { judge, mc, start, advance, health, linger } = await lobby(t);
   await start();
   for (let i = 0; i < 4; i++) await advance(i);
@@ -285,13 +297,16 @@ function publishing(t) {
   const upload = (meta, bytes = m4a) => admin("upload", bytes, meta);
   const toggle = (id, enabled) =>
     admin("toggle", JSON.stringify({ id, enabled }));
-  return { ...context, admin, tracks, file, upload, toggle };
+  const reports = async () => (await admin("reports")).json();
+  const moderate = ({ id, version }, action) =>
+    admin("moderate", JSON.stringify({ id, action, version }));
+  return { ...context, admin, tracks, file, upload, toggle, reports, moderate };
 }
 
 test("Publishing and reports require a configured administrator password", async (t) => {
   const { env, admin, tracks } = publishing(t);
   assert.deepEqual(await tracks(), [builtin]);
-  for (const action of ["list", "reports", "toggle", "upload"]) {
+  for (const action of ["list", "reports", "moderate", "toggle", "upload"]) {
     assert.equal((await admin(action, undefined, null, token())).status, 403);
   }
   delete env.BEAT_KEY_SHA256;
@@ -441,14 +456,23 @@ test("Online matches select only published uploads and respect the slower track 
 test("Administrator report feed contains the latest 100 records, sorted newest first", async (t) => {
   const { admin, env } = publishing(t);
   const blocks = Array.from({ length: 104 }, (_, i) => ({
-    at: i + 1,
+    at: Date.now() - 104 + i,
+    from: digest(token()),
+    to: digest(token()),
     reason: "block",
   }));
   await env.DB.prepare("INSERT INTO arena VALUES(1,1,?)")
     .bind(JSON.stringify({ blocks }))
     .run();
   const feed = await (await admin("reports")).json();
-  assert.deepEqual(feed, blocks.reverse().slice(0, 100));
+  assert.deepEqual(
+    feed.map((r) => r.at),
+    blocks
+      .reverse()
+      .slice(0, 100)
+      .map((r) => r.at),
+  );
+  assert(feed.every((r) => r.status === "resolved" && !r.receipt));
 });
 
 test("Random selection spans published tracks, skips disabled tracks and expires stale room access", async (t) => {
@@ -472,4 +496,373 @@ test("Random selection spans published tracks, skips disabled tracks and expires
   assert.equal((await file(c.id)).status, 200);
   elapse(31000);
   assert.equal((await file(c.id)).status, 404);
+});
+
+test("All online roles need valid consent on admission only", async (t) => {
+  const { post, health } = setup(t);
+  const device = token(),
+    room = token();
+  for (const command of [
+    "find " + device,
+    "judge " + device,
+    "create " + room + " " + device,
+    "join " + room + " " + device,
+  ]) {
+    for (const options of [{}, { consent: true }, { consent: "v1" }]) {
+      assert.deepEqual(await post(token(), 1, [command], 0, options), {
+        code: 4006,
+      });
+    }
+  }
+  await health(0, 0);
+  const sid = token();
+  const wait = await post(sid, 1, ["find " + device]);
+  assert.equal(JSON.parse(wait.events[0][1]).type, "waiting");
+  assert.deepEqual((await post(sid, 2, [], 1, {})).events, []);
+});
+
+async function reportDevice(player, key, reason = "abuse") {
+  const reporter = player();
+  const target = player(key);
+  const room = token();
+  await reporter.send("create " + room + " " + reporter.key);
+  await target.send("join " + room + " " + target.key);
+  const result = await reporter.request("report " + reason);
+  assert.equal(result.blocked, true);
+  assert.deepEqual(await target.request(), { code: 4002 });
+  return { result, reporter, target };
+}
+
+test("Only the reporter receives a UUID, and only authorized staff can see shortened device references", async (t) => {
+  const { player, post, reports, admin, moderate } = publishing(t);
+  const { result, reporter, target } = await reportDevice(player);
+  const [report] = await reports();
+  assert.deepEqual(result, { blocked: true, receipt: report.id });
+  assert.match(report.id, /^[a-f0-9-]{36}$/);
+  assert.equal(report.receipt, report.id);
+  assert.equal(report.status, "open");
+  assert.equal(report.suspended, false);
+  assert.equal(report.version, 1);
+  assert.deepEqual(report.history, []);
+  assert.equal(report.reviewedAt, null);
+  assert.equal(report.from, digest(reporter.key).slice(0, 10).toUpperCase());
+  assert.equal(report.to, digest(target.key).slice(0, 10).toUpperCase());
+  for (const p of [reporter, target]) {
+    for (const secret of [p.key, p.sid, digest(p.key)])
+      assert(!JSON.stringify(report).includes(secret));
+  }
+  // A retry after a lost response recovers the same receipt.
+  assert.deepEqual(await post(reporter.sid, 2, ["report abuse"]), result);
+  assert.equal((await reports()).length, 1);
+  const body = { id: report.id, version: 1, action: "suspend" };
+  assert.equal(
+    (await admin("moderate", JSON.stringify(body), null, token())).status,
+    403,
+  );
+  assert.equal(
+    (await admin("moderate", JSON.stringify({ ...body, to: report.from })))
+      .status,
+    400,
+  );
+  assert.equal((await moderate({ id: report.id }, "suspend")).status, 400);
+  assert.equal(
+    (await moderate({ ...report, id: randomUUID() }, "suspend")).status,
+    404,
+  );
+  assert.deepEqual((await reports())[0], report);
+});
+
+test("Block-only requests never generate a receipt or permit a moderation action", async (t) => {
+  const { player, reports, moderate } = publishing(t);
+  const { result } = await reportDevice(player, token(), "block");
+  assert.deepEqual(result, { blocked: true });
+  const [block] = await reports();
+  assert.equal(block.receipt, null);
+  assert.equal(block.status, "resolved");
+  for (const action of ["resolve", "reopen", "suspend", "restore"])
+    assert.equal((await moderate(block, action)).status, 403);
+});
+
+test("Suspension ends the active battle, prevents all re-entry and preserves individual blocks after restoration", async (t) => {
+  const { player, reports, moderate, health, elapse } = publishing(t);
+  const key = token();
+  const { reporter } = await reportDevice(player, key);
+  const [report] = await reports();
+  const a = player(key),
+    b = player(),
+    j = player();
+  await j.send("judge " + j.key);
+  await a.send("find " + a.key);
+  await b.send("find " + b.key);
+  await a.send("ready");
+  await b.send("ready");
+  await health(3, 1);
+  assert.deepEqual(await (await moderate(report, "suspend")).json(), {
+    ok: true,
+  });
+  await health(0, 0);
+  assert.deepEqual(await a.request(), { code: 4005 });
+  assert.deepEqual(await b.request(), { code: 4002 });
+  assert.deepEqual(await j.request(), { code: 4002 });
+  elapse(60000);
+  for (const command of [
+    "find " + key,
+    "judge " + key,
+    "create " + token() + " " + key,
+    "join " + token() + " " + key,
+  ]) {
+    assert.deepEqual(await player().request(command), { code: 4005 });
+  }
+  const [suspended] = await reports();
+  assert.equal(suspended.suspended, true);
+  assert.equal(suspended.status, "resolved");
+  assert.equal(suspended.version, 2);
+  assert.equal((await moderate(report, "restore")).status, 409);
+  assert.equal((await moderate(suspended, "restore")).status, 200);
+  const [restored] = await reports();
+  assert.equal(restored.suspended, false);
+  assert.deepEqual(
+    restored.history.map((e) => e.action),
+    ["suspend", "restore"],
+  );
+  assert.equal(await player().send("find " + key), "waiting");
+  assert.equal(await player().send("find " + reporter.key), "waiting");
+  assert.equal(await player().send("find " + token()), "room");
+});
+
+test("Suspending a judge or a queued device does not close other users' sessions", async (t) => {
+  const { player, reports, moderate, health } = publishing(t);
+  const key = token();
+  await reportDevice(player, key);
+  const current = async () => (await reports())[0];
+  const waiting = player(key);
+  await waiting.send("find " + key);
+  await moderate(await current(), "suspend");
+  assert.equal((await waiting.request()).code, 4005);
+  await moderate(await current(), "restore");
+  const judge = player(key),
+    a = player(),
+    b = player();
+  await judge.send("judge " + key);
+  await a.send("find " + a.key);
+  await b.send("find " + b.key);
+  await a.send("ready");
+  await b.send("ready");
+  await moderate(await current(), "suspend");
+  assert.equal((await judge.request()).code, 4005);
+  assert.equal(await a.send(), "judgeLeft");
+  assert.equal(await b.send(), "judgeLeft");
+  await health(2, 1);
+});
+
+test("Concurrent reviews reject obsolete versions and suspension status follows the device", async (t) => {
+  const { player, reports, moderate } = publishing(t);
+  const key = token();
+  await reportDevice(player, key);
+  await reportDevice(player, key, "other");
+  const [a, b] = await reports();
+  const statuses = await Promise.all([
+    moderate(a, "resolve"),
+    moderate(a, "resolve"),
+  ]);
+  assert.deepEqual(statuses.map((r) => r.status).sort(), [200, 409]);
+  const get = async (id) => (await reports()).find((r) => r.id === id);
+  const resolved = await get(a.id);
+  assert.equal(resolved.status, "resolved");
+  assert.equal(resolved.reviewedAt, Date.now());
+  await moderate(resolved, "reopen");
+  const reopened = await get(a.id);
+  assert.equal(reopened.reviewedAt, null);
+  assert.deepEqual(
+    reopened.history.map((e) => e.action),
+    ["resolve", "reopen"],
+  );
+  await moderate(reopened, "suspend");
+  assert.equal((await get(b.id)).suspended, true);
+  assert.equal((await moderate(b, "restore")).status, 409);
+  await moderate(await get(b.id), "restore");
+  assert.equal((await get(a.id)).suspended, false);
+  assert.equal((await get(a.id)).history.at(-1).action, "restore");
+  assert.equal((await get(b.id)).history.at(-1).action, "restore");
+});
+
+test("Legacy open cases and suspended devices remain visible past the latest 100 reports", async (t) => {
+  const { env, reports, moderate } = publishing(t);
+  const blocks = Object.fromEntries(
+    Array.from({ length: 103 }, (_, i) => {
+      const from = digest(token()),
+        to = digest(token());
+      return [
+        [from, to].sort().join(":"),
+        {
+          at: Date.now() - 103 + i,
+          from,
+          to,
+          reason: i < 2 ? "abuse" : "block",
+        },
+      ];
+    }),
+  );
+  await env.DB.prepare("INSERT INTO arena VALUES(1,1,?)")
+    .bind(JSON.stringify({ users: {}, rooms: {}, blocks }))
+    .run();
+  const list = await reports();
+  assert.equal(list.length, 102);
+  assert.deepEqual(await reports(), list);
+  const oldest = list.at(-1);
+  await moderate(oldest, "suspend");
+  const active = (await reports()).at(-1);
+  assert.equal(active.id, oldest.id);
+  assert.equal(active.suspended, true);
+  await moderate(active, "restore");
+  assert.equal((await reports()).length, 101);
+});
+
+const minorConsent = "v2-minor-guardian";
+test("Adult and guardian-consented queues and judges never mix or disclose the group", async (t) => {
+  const { player, read } = setup(t);
+  const minor = () => player(token(), minorConsent);
+  const a = player(),
+    b = player(),
+    j = player();
+  const x = minor(),
+    y = minor(),
+    k = minor();
+  await j.send("judge " + j.key);
+  await k.send("judge " + k.key);
+  assert.equal(await a.send("find " + a.key), "waiting");
+  assert.equal(await x.send("find " + x.key), "waiting");
+  assert.equal(await y.send("find " + y.key), "room");
+  assert.equal(await b.send("find " + b.key), "room");
+  const state = await read();
+  assert.equal(Object.keys(state.rooms).length, 2);
+  for (const [first, second, judge] of [
+    [a, b, j],
+    [x, y, k],
+  ]) {
+    const r = state.rooms[state.users[first.sid].room];
+    assert.equal(r.ids[2], judge.sid);
+    assert(r.ids.includes(second.sid));
+    await first.send("ready");
+    await second.send("ready");
+    const events = await judge.request();
+    assert.doesNotMatch(
+      JSON.stringify(events),
+      /adult|minor|cohort|consent|groupSeal/,
+    );
+    for (const p of [first, second, judge]) {
+      assert(!JSON.stringify(events).includes(p.key));
+      assert(!JSON.stringify(events).includes(digest(p.key)));
+    }
+  }
+});
+
+test("Invitation rooms enforce the host's group in both directions", async (t) => {
+  const { player } = setup(t);
+  for (const [first, second] of [
+    ["v2-adult", minorConsent],
+    [minorConsent, "v2-adult"],
+  ]) {
+    const room = token(),
+      host = player(token(), first),
+      guest = player(token(), first);
+    await host.send("create " + room + " " + host.key);
+    const other = player(token(), second);
+    assert.deepEqual(await other.request("join " + room + " " + other.key), {
+      code: 4001,
+    });
+    const result = await guest.request("join " + room + " " + guest.key);
+    assert.equal(JSON.parse(result.events[0][1]).count, 2);
+    assert.doesNotMatch(JSON.stringify(result), /cohort|consent|minor|adult/);
+  }
+});
+
+test("No new participants attach to an unclassified legacy room or waiting session", async (t) => {
+  const { env, player, read } = setup(t);
+  const a = player(),
+    b = player(),
+    waiting = player(),
+    host = player(),
+    room = token();
+  for (const p of [a, b, waiting]) await p.send("find " + p.key);
+  await host.send("create " + room + " " + host.key);
+  const state = await read();
+  for (const obj of [
+    ...Object.values(state.users),
+    ...Object.values(state.rooms),
+  ])
+    delete obj.cohort;
+  await env.DB.prepare("UPDATE arena SET body=? WHERE id=1")
+    .bind(JSON.stringify(state))
+    .run();
+  assert.equal(await player().send("find " + token()), "waiting");
+  assert.equal(await player().send("judge " + token()), "waiting");
+  assert.equal(
+    (await player().request("join " + room + " " + token())).code,
+    4001,
+  );
+});
+
+test("A session cannot change its group, and the exit guard expires after 30 seconds", async (t) => {
+  const { player, post, read, elapse } = setup(t);
+  const a = player();
+  await a.send("find " + a.key);
+  const switchGroup = () =>
+    player(a.key, minorConsent).request("find " + a.key);
+  assert.equal(
+    (await post(a.sid, 1, ["find " + a.key], 0, { consent: minorConsent }))
+      .code,
+    4006,
+  );
+  assert.equal((await switchGroup()).code, 4003);
+  await a.request("bye");
+  assert.equal((await switchGroup()).code, 4006);
+  const stored = JSON.stringify(await read());
+  assert.doesNotMatch(stored, /adult|minor|cohort/);
+  assert(!stored.includes(digest(a.key)));
+  elapse(29999);
+  assert.equal((await switchGroup()).code, 4006);
+  elapse(1);
+  assert.equal(JSON.parse((await switchGroup()).events[0][1]).type, "waiting");
+});
+
+test("A 48-hour review target never auto-resolves cases; 30 days after resolution only the block remains", async (t) => {
+  const { player, reports, moderate, read, elapse } = publishing(t);
+  const day = 86400000;
+  const { result, reporter, target } = await reportDevice(player);
+  const [open] = await reports();
+  assert.equal(open.dueAt, open.at + 2 * day);
+  elapse(40 * day);
+  assert.deepEqual((await reports())[0], open);
+  await moderate(open, "resolve");
+  elapse(30 * day - 1);
+  assert.equal((await reports())[0].dueAt, null);
+  elapse(1);
+  await player().send("judge " + token());
+  const state = await read();
+  assert(!JSON.stringify(state).includes(result.receipt));
+  assert.deepEqual(Object.values(state.blocks), [true]);
+  assert.deepEqual(await reports(), []);
+  assert.equal(await player().send("find " + reporter.key), "waiting");
+  assert.equal(await player().send("find " + target.key), "waiting");
+});
+
+test("Suspension survives deletion of resolved data and remains reversible without the old report", async (t) => {
+  const { player, reports, moderate, read, elapse } = publishing(t);
+  const { target, result } = await reportDevice(player);
+  const [open] = await reports();
+  await moderate(open, "suspend");
+  elapse(30 * 86400000);
+  const [ban] = await reports();
+  assert.equal(ban.reason, "suspension");
+  assert.equal(ban.from, null);
+  assert.equal(ban.receipt, null);
+  assert.equal(ban.suspended, true);
+  assert.notEqual(ban.id, result.receipt);
+  assert(!JSON.stringify(await read()).includes(result.receipt));
+  assert.equal((await player().request("find " + target.key)).code, 4005);
+  assert.equal((await moderate(ban, "reopen")).status, 403);
+  assert.equal((await moderate(ban, "restore")).status, 200);
+  assert.deepEqual(await reports(), []);
+  assert.equal(await player().send("find " + target.key), "waiting");
 });

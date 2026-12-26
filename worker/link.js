@@ -1,5 +1,6 @@
 export class MatchLink {
-  constructor() {
+  constructor(consent) {
+    this.consent = consent;
     this.sid = crypto.randomUUID().replaceAll("-", "");
     this.readyState = 1;
     this.bufferedAmount = Infinity;
@@ -32,7 +33,11 @@ export class MatchLink {
     const res = await fetch("/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sid: this.sid, ...batch }),
+      body: JSON.stringify({
+        sid: this.sid,
+        ...batch,
+        ...(batch.seq === 1 ? { consent: this.consent } : {}),
+      }),
       keepalive,
       signal: keepalive ? undefined : AbortSignal.timeout(8000),
     });
@@ -59,7 +64,10 @@ export class MatchLink {
         return this.onclose({ code: msg.code });
       }
 
-      if (msg.blocked) return this.onmessage({ data: '{"type":"blocked"}' });
+      if (msg.blocked)
+        return this.onmessage({
+          data: JSON.stringify({ type: "blocked", receipt: msg.receipt }),
+        });
       this.offset = msg.now - (t + Date.now()) / 2;
       delay = msg.active ? 570 : 1400;
       for (const [n, data] of msg.events) {

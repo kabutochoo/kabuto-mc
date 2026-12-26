@@ -195,7 +195,13 @@ function Settings({ profile, update, link, open }) {
         </View>
       </Group>
       <Group>
+        <Row
+          title="利用区分とMC番号"
+          detail="年齢区分・保護者の同意・安全設定"
+          onPress={() => open("access")}
+        />
         <Row title="遊び方" onPress={() => open("help")} />
+        <Row title="利用規約・対戦ルール" onPress={() => link("terms")} />
         <Row
           title="ビート管理"
           detail="管理者専用・ブラウザで開く"
@@ -222,7 +228,7 @@ function Help() {
         />
         <Row
           title="ビートを聴いて準備"
-          detail="マイクを許可すると、試合の前後に2人で通話できます。イヤホンがおすすめです。"
+          detail="オンライン対戦で声が届くのは自分の8小節だけです。イヤホンがおすすめです。"
         />
         <Row
           title="8小節ずつ交代"
@@ -236,12 +242,16 @@ function Help() {
       </Group>
       <Group title="マイクと安全">
         <Row
-          title="試合中の音声"
-          detail="自分の番だけ、相手と参加中の審査員に声が届きます。"
+          title="参加できる相手"
+          detail="18歳未満と18歳以上は別々に対戦・審査します。18歳未満の参加には保護者の同意が必要です。"
+        />
+        <Row
+          title="招待対戦の通話"
+          detail="18歳以上同士の招待対戦のみ、マイクを許可すると試合前後に2人で話せます。"
         />
         <Row
           title="安心して対戦するために"
-          detail="個人情報は話さず、脅迫や差別などは「通報・ブロック」からお知らせください。"
+          detail="個人情報は話さないでください。「消音」で相手の音を止め、「通報・ブロック」で迷惑行為をお知らせください。"
           last
         />
       </Group>
@@ -258,7 +268,7 @@ function Invite({ join }) {
   return (
     <>
       <Text style={styles.explanation}>
-        ルームを作って、友達に招待リンクを送ります。
+        ルームを作って、友達だけにリンクを送ります。18歳未満と18歳以上は別のルームになります。
       </Text>
       <Button onPress={() => join("")}>ルームを作る</Button>
       <View style={s.line} />

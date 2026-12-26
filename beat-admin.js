@@ -79,7 +79,23 @@ export function openAdmin() {
       <label class="ad-check"><input type="checkbox" name="rights" required>配信と対戦で使用する権利を確認しました</label>
       <button class="ad-primary" disabled>登録して公開</button>
     </form>
-    <section class="ad-reports" hidden></section>
+    <section class="ad-reports" hidden>
+      <div class="ad-filters">
+        <input type="search" aria-label="受付番号・MC番号で検索" placeholder="受付番号・MC番号" autocomplete="off" autocorrect="off" spellcheck="false">
+        <select aria-label="対応状況">
+          <option value="all">すべての通報</option>
+          <option value="open">未対応</option>
+          <option value="late">48時間経過</option>
+          <option value="resolved">対応済み</option>
+          <option value="suspended">利用停止中</option>
+          <option value="block">ブロックのみ</option>
+        </select>
+      </div>
+      <div class="ad-summary"><span role="status"></span><button type="button">更新</button></div>
+      <p class="ad-guidance"></p>
+      <div class="ad-cases"></div>
+      <a href="/support" target="_blank" rel="noopener noreferrer">お問い合わせ窓口を確認</a>
+    </section>
   </div>`;
   const $ = (selector) => sheet.querySelector(selector);
   const login = $(".ad-login"),
@@ -122,6 +138,8 @@ export function openAdmin() {
     selected = null;
     generation++;
     songs = [];
+    reports = [];
+    query.value = "";
     stop();
     context?.close().catch(() => {});
     context = null;
@@ -158,6 +176,10 @@ export function openAdmin() {
       }
       throw Error("管理用パスワードを確認してください。");
     }
+    if (action === "moderate" && !res.ok) {
+      if (res.status === 409 || res.status === 404) return { conflict: true };
+      throw Error("対応を保存できませんでした。一覧を更新してください。");
+    }
     if (!res.ok)
       throw Error(
         {
@@ -181,7 +203,7 @@ export function openAdmin() {
     if (busy) return;
     busy = true;
     const controls = sheet.querySelectorAll(
-      "nav button,.ad-body form :enabled,.ad-body section button:enabled",
+      "nav button,.ad-body form :enabled,.ad-body section :enabled",
     );
     controls.forEach((node) => (node.disabled = true));
     message("通信中…");
@@ -209,6 +231,8 @@ export function openAdmin() {
   function show(page) {
     stop();
     login.hidden = true;
+    $("#admin-heading").textContent =
+      page === "reports" ? "通報管理" : "ビート管理";
     $(".ad-logout").hidden = $("nav").hidden = false;
     for (const tab of tabs) {
       const active = page === tab.dataset.tab;
@@ -333,37 +357,244 @@ export function openAdmin() {
     }
   }
 
-  function showReports(data) {
-    show("reports");
-    const list = $(".ad-reports");
-    list.replaceChildren();
-    list.append(
+  const filters = $(".ad-reports select");
+  const query = $(".ad-reports input");
+  const actions = {
+    resolve: [
+      "対応済みにする",
+      "対応済み",
+      "通報を対応済みにします。利用制限は変更しません。",
+    ],
+    reopen: [
+      "未対応に戻す",
+      "未対応に変更",
+      "通報を未対応に戻します。利用制限は変更しません。",
+    ],
+    suspend: [
+      "利用を停止",
+      "利用停止",
+      "対象のMCの通話を切断し、オンライン対戦と審査への参加を停止します。通報を削除した後も解除するまで停止が続きます。",
+    ],
+    restore: [
+      "停止を解除",
+      "停止解除",
+      "対象の端末から再び参加できます。個人間のブロックは維持されます。",
+    ],
+  };
+  const mc = (tag) => "MC-" + String(tag).slice(0, 10).toUpperCase();
+  const receipt = (item) =>
+    String(item.receipt || item.id || "")
+      .slice(0, 8)
+      .toUpperCase();
+  const date = (value) => new Date(value).toLocaleString("ja-JP");
+  const overdue = (item) =>
+    item.status === "open" && item.dueAt && Date.now() >= item.dueAt;
+  const reference = (item) =>
+    item.reason === "suspension" ? mc(item.to) : "受付番号 " + receipt(item);
+  let reports = [];
+
+  function confirmAction(item, action) {
+    if (
+      busy ||
+      item.reason === "block" ||
+      (item.reason === "suspension" && action !== "restore")
+    )
+      return;
+    const [title, , explanation] = actions[action];
+    const prompt = element("dialog", "", "ad-confirm");
+    prompt.setAttribute("aria-labelledby", "ad-prompt");
+    const heading = element(
+      "h3",
+      {
+        resolve: "対応済みにしますか？",
+        reopen: "未対応に戻しますか？",
+        suspend: "利用を停止しますか？",
+        restore: "利用停止を解除しますか？",
+      }[action],
+    );
+    heading.id = "ad-prompt";
+    const cancel = element("button", "キャンセル");
+    cancel.autofocus = true;
+    cancel.onclick = () => prompt.close();
+    const confirm = element(
+      "button",
+      title,
+      action === "suspend" ? "ad-stop" : "",
+    );
+    confirm.onclick = () => {
+      prompt.close();
+      task(async () => {
+        const result = await request(
+          "moderate",
+          JSON.stringify({ id: item.id, action, version: item.version }),
+          { "Content-Type": "application/json" },
+        );
+        if (lifetime.signal.aborted) return;
+        // A device may be involved in multiple cases. Re-read all decisions and versions.
+        const latest = await request("reports");
+        if (lifetime.signal.aborted) return;
+        showReports(latest);
+        if (result.conflict)
+          message(
+            "別の操作で更新されています。最新の状態を確認してください。",
+            true,
+          );
+        else message(reference(item) + " の変更を保存しました。");
+      });
+    };
+    prompt.append(
+      heading,
       element(
         "p",
-        data.length
-          ? "直近100件。通報者から対象者の順に識別子の先頭を表示します。"
-          : "まだ通報・ブロックはありません。",
+        item.reason === "suspension"
+          ? "停止日時 " + date(item.at)
+          : reference(item),
       ),
+      element("strong", "対象　" + mc(item.to)),
+      element("p", explanation),
+      cancel,
+      confirm,
     );
-    const short = (id) => String(id ?? "").slice(0, 10);
-    for (const report of data.slice(0, 100)) {
-      const row = element("article", "");
-      const meta = element("div", "");
-      meta.append(
-        element("strong", reasons[report.reason] || "その他"),
+    prompt.onclose = () => prompt.remove();
+    sheet.append(prompt);
+    prompt.showModal();
+  }
+
+  function reportRow(item) {
+    const block = item.reason === "block";
+    const resolved = item.status === "resolved";
+    const row = element("article", "", "ad-case");
+    if (item.reason === "suspension") {
+      row.append(
+        element("strong", "利用停止中の端末"),
+        element("strong", "対象　　" + mc(item.to)),
+        element("small", "停止日時　" + date(item.at)),
+        element("small", "対応済みの通報は削除されました。"),
+      );
+      const restore = element("button", actions.restore[0]);
+      restore.onclick = () => confirmAction(item, "restore");
+      row.append(restore);
+      return row;
+    }
+    const heading = element("div", "", "ad-case-heading");
+    heading.append(element("strong", reasons[item.reason] || "その他"));
+    if (!block) {
+      heading.append(
         element(
-          "small",
-          new Date(report.at).toLocaleString("ja-JP") +
-            "　" +
-            short(report.from) +
-            " → " +
-            short(report.to),
+          "span",
+          resolved ? "対応済み" : "未対応",
+          resolved ? "ad-done" : "ad-new",
         ),
       );
-      row.append(meta);
-      list.append(row);
+      row.append(element("small", reference(item)));
     }
+    row.append(
+      heading,
+      element("small", (block ? "操作日時　" : "受付日時　") + date(item.at)),
+      element("small", (block ? "操作元　" : "通報者　") + mc(item.from)),
+      element(
+        "strong",
+        "対象　　" +
+          mc(item.to) +
+          (!block && item.suspended ? "　利用停止中" : ""),
+      ),
+    );
+    if (block) return row;
+    if (item.dueAt) {
+      const late = overdue(item);
+      row.append(
+        element(
+          "small",
+          (late ? "48時間経過　" : "確認目安　") + date(item.dueAt),
+          late ? "ad-error" : "ad-due",
+        ),
+      );
+    } else if (item.reviewedAt) {
+      row.append(
+        element("small", "削除予定　" + date(item.reviewedAt + 30 * 86400000)),
+      );
+    }
+    if (item.history?.length) {
+      const history = element("details", "");
+      history.append(
+        element("summary", "対応履歴（" + item.history.length + "）"),
+      );
+      for (const entry of item.history)
+        history.append(
+          element(
+            "small",
+            date(entry.at) + "　" + (actions[entry.action]?.[1] || "対応"),
+          ),
+        );
+      row.append(history);
+    } else if (item.reviewedAt)
+      row.append(element("small", "対応日時　" + date(item.reviewedAt)));
+    // Earlier server versions only return display metadata. Never infer the target from a partial MC number.
+    if (
+      !uuid.test(item.id) ||
+      !Number.isSafeInteger(item.version) ||
+      typeof item.suspended !== "boolean"
+    )
+      return row;
+    const controls = element("div", "", "ad-decisions");
+    for (const action of [
+      resolved ? "reopen" : "resolve",
+      item.suspended ? "restore" : "suspend",
+    ]) {
+      const button = element(
+        "button",
+        actions[action][0],
+        action === "suspend" ? "ad-stop" : "",
+      );
+      button.onclick = () => confirmAction(item, action);
+      controls.append(button);
+    }
+    row.append(controls);
+    return row;
   }
+
+  function renderReports() {
+    const needle = query.value.trim().toUpperCase().replace(/^MC-?/, "");
+    const mode = filters.value;
+    const matches = reports.filter((item) => {
+      if (mode === "block" ? item.reason !== "block" : item.reason === "block")
+        return false;
+      if (mode === "late" && !overdue(item)) return false;
+      if (mode === "resolved" && item.reason === "suspension") return false;
+      if (mode === "suspended" && !item.suspended) return false;
+      if ((mode === "open" || mode === "resolved") && item.status !== mode)
+        return false;
+      return [item.receipt ? receipt(item) : "", item.from ?? "", item.to].some(
+        (field) => String(field).toUpperCase().includes(needle),
+      );
+    });
+    $(".ad-summary span").textContent =
+      matches.length +
+      " 件" +
+      (mode === "all"
+        ? "　未対応 " +
+          matches.filter((item) => item.status === "open").length +
+          " 件"
+        : "");
+    $(".ad-guidance").textContent =
+      mode === "block"
+        ? "ブロックのみの記録です。違反通報や利用停止の対象にはなりません。"
+        : "原則48時間以内に確認します。対応済みの通報は30日後に削除し、ブロックと利用停止は維持します。";
+    const list = $(".ad-cases");
+    list.replaceChildren(...matches.map(reportRow));
+    if (!matches.length)
+      list.append(element("p", "該当する記録はありません。", "ad-empty"));
+  }
+  function showReports(data) {
+    reports = data.sort((a, b) => {
+      if (a.status !== b.status) return a.status === "open" ? -1 : 1;
+      return a.status === "open" ? a.at - b.at : b.at - a.at;
+    });
+    show("reports");
+    renderReports();
+  }
+  query.oninput = filters.onchange = renderReports;
+  $(".ad-summary button").onclick = () => $('[data-tab="reports"]').click();
   for (const tab of tabs)
     tab.onclick = () => {
       const page = tab.dataset.tab;

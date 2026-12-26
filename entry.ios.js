@@ -32,7 +32,7 @@ import { Screen, Button, s, black, cream, gold } from "./mobile/ui";
 
 const base = (
   process.env.EXPO_PUBLIC_BATTLE_ORIGIN ||
-  "https://gokusen-mc.kabuto-masaya.chatgpt.site"
+  "https://kabuto-mc.kabuto-masaya.chatgpt.site"
 ).replace(/\/$/, "");
 const configKey = "gokusenMCProfile";
 function TapClose({ onPress }) {
@@ -66,6 +66,10 @@ function Online({ uri, leave, record }) {
     if (!valid(url)) return;
     if (data === "loaded") return setLoaded(true);
     if (data === "exit") return leave();
+    if (["terms", "privacy", "support"].includes(data))
+      return Linking.openURL(base + "/" + data).catch(() =>
+        Alert.alert("Safariで開けませんでした"),
+      );
     if (invitation(data, base))
       return Share.share({ message: data }).catch(() =>
         Alert.alert("共有を中止しました"),
@@ -221,6 +225,7 @@ function App() {
     };
   }, [room, page, mode]);
   const open = (page) => {
+    if (page === "access") return online("access");
     if (page === "beats" && health?.online) return online("beats");
     stop();
     setPages((x) => [...x, page]);
@@ -244,7 +249,7 @@ function App() {
     if (!url)
       return Alert.alert(
         "招待リンクを確認してください",
-        "極戦MCバトルで作成されたリンクを貼り付けてください。",
+        "カブトMCバトルで作成されたリンクを貼り付けてください。",
       );
     online("invite", url.slice(base.length + 1));
   }

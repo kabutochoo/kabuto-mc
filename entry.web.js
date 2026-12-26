@@ -1,4 +1,13 @@
 import "./style.css";
+import {
+  access,
+  requireAccess,
+  identity,
+  deviceToken,
+  showAccess,
+  canTalk,
+  verifyAccess,
+} from "./access";
 import { builtin, tracks, checkTrack } from "./beats.js";
 import { openAdmin } from "./beat-admin.js";
 import "./lobby.css";
@@ -23,7 +32,7 @@ const native = window.ReactNativeWebView;
 const params = new URLSearchParams(location.search);
 const invite = location.hash.slice(1);
 const random = () => crypto.randomUUID().replaceAll("-", "");
-const roomKey = invite || random();
+const roomKey = random();
 let profile = readProfile(null),
   track = builtin,
   loaded = false;
@@ -63,13 +72,13 @@ function record(result, beat = track.title) {
   savedProfile(withRecord(profile, result, beat));
   native?.postMessage(JSON.stringify({ event: "completed", result, beat }));
 }
-document.title = "極戦MCバトル";
+document.title = "カブトMCバトル";
 document.documentElement.lang = "ja";
 $("root").innerHTML = `
 <section id="cover"></section>
 <button hidden id="find"></button><button hidden id="judge"></button><button hidden id="enter"></button><button hidden id="check"></button>
 <main hidden id="arena">
- <header class="roomHead"><strong>極戦<span>MC</span>バトル</strong><button id="exit">退出する</button></header>
+ <header class="roomHead"><strong>カブト<span>MC</span>バトル</strong><button id="exit">退出する</button></header>
  <section id="battle">
  <div id="fighters" hidden><div id="mc0"><small>先攻</small><strong>MC 01</strong></div><b>VS</b><div id="mc1"><small>後攻</small><strong>MC 02</strong></div></div>
  <div id="jury"></div>
@@ -82,6 +91,7 @@ $("root").innerHTML = `
  </section>
  <div id="actions">
  <div id="track" hidden><div><strong>MIDNIGHT</strong><small>96 BPM　·　8小節 × 2本</small></div><button id="audition" hidden>試聴</button></div>
+ <div id="listen" hidden><button id="peer0" hidden></button><button id="peer1" hidden></button></div>
  <div id="voice" hidden><span id="micStatus"></span><button id="mute">ミュート</button></div>
  <button class="primary" id="mic" hidden>マイクを許可して通話</button>
  <button class="primary" id="share" hidden>招待リンクを共有</button>
@@ -94,7 +104,7 @@ $("root").innerHTML = `
 </main>
 <dialog class="modal" id="rules"><h2 id="mode"></h2><p id="policy"></p>
 <p>脅迫・差別・性的な発言は禁止です。個人情報を話さないでください。直接通信のため相手にIPアドレスが伝わる場合があります。</p>
-<p>イヤホンを推奨します。運営は音声を保存しません。</p>
+<p>イヤホンを推奨します。「消音」で相手の音声とビートを止められます。運営は音声を保存しません。</p><p id="number"></p>
 <button class="primary" id="accept"></button><button data-close>戻る</button></dialog>
 <dialog class="modal" id="leave"><h2>試合を続けますか？</h2><p id="leaveNotice"></p><button id="stay" data-close>試合に戻る</button><button id="giveup">棄権して退出</button></dialog>
 <dialog class="modal" id="report"><h2>通報・ブロック</h2><p>この相手と再びマッチしないようにして退出します。</p>
@@ -151,7 +161,16 @@ function join(value) {
   location.assign(location.origin + "/?invite#" + url.split("#")[1]);
 }
 function rules(kind) {
+  requireAccess(kind, () => openRules(kind));
+}
+function privateChat() {
+  return canTalk(mode);
+}
+function openRules(kind) {
   mode = kind;
+  identity()
+    .then(({ number }) => set("number", "あなたのMC番号　" + number))
+    .catch(() => set("number", "端末への保存を許可してください。"));
   judge = mode === "judge";
   player.stop();
   set(
@@ -167,9 +186,10 @@ function rules(kind) {
     "policy",
     judge
       ? "試合中のラップを聴いて、終了後45秒以内に投票します。マイクは使いません。試合前後の通話は聞こえません。"
-      : "相手が決まりマイクを許可すると、2人の通話が始まります。両者が準備完了したら8小節ずつ2本。試合では自分の番だけ相手" +
-          (mode === "find" ? "と参加中の審査員" : "") +
-          "に声が届き、結果発表後は2人の通話に戻ります。いつでもミュートできます。",
+      : privateChat()
+        ? "招待した相手とマイクの許可後に通話を開始します。両者の準備が完了すると8小節ずつ2本。試合中は自分の番だけ声が届き、終了後は2人の通話に戻ります。"
+        : "4拍の合図のあと、8小節ずつ交互に2本。マイクの音声を送るのは自分の8小節だけです。試合前後の通話はありません。" +
+          (mode === "find" ? "参加中の審査員にもラップが届きます。" : ""),
   );
   set(
     "accept",
@@ -220,7 +240,7 @@ $("share").onclick = async () => {
   if (native) return native.postMessage(url);
   try {
     if (navigator.share)
-      return await navigator.share({ title: "極戦MCバトル", url });
+      return await navigator.share({ title: "カブトMCバトル", url });
     await navigator.clipboard.writeText(url);
     set("share", "招待リンクをコピーしました");
   } catch (e) {
@@ -247,6 +267,10 @@ for (const btn of document.querySelectorAll("[data-reason]"))
   };
 $("accept").onclick = async () => {
   if (phase !== "home") return;
+  if (!verifyAccess(mode)) {
+    $("rules").close();
+    return;
+  }
   phase = "waiting";
   $("rules").close();
   lobby.destroy();
@@ -257,12 +281,13 @@ $("accept").onclick = async () => {
   set("exit", "キャンセル");
   let token;
   try {
-    token = localStorage.getItem("mcId") || random();
-    localStorage.setItem("mcId", token);
+    token = deviceToken();
   } catch {
     return finish("保存機能を有効にしてください");
   }
+  if (closed) return;
   audio = new BattleAudio({
+    allowChat: privateChat(),
     volume: profile.volume / 100,
     signal: (to, desc) =>
       connection?.send("rtc " + to + " " + JSON.stringify(desc)),
@@ -282,12 +307,16 @@ $("accept").onclick = async () => {
   }
   if (closed) return;
   requestWake();
-  connection = new MatchLink();
+  connection = new MatchLink(access());
   connection.onopen = () =>
     connection.send(
       mode +
         " " +
-        (mode === "create" || mode === "join" ? roomKey + " " : "") +
+        (mode === "create"
+          ? roomKey + " "
+          : mode === "join"
+            ? invite + " "
+            : "") +
         token,
     );
   connection.onmessage = ({ data }) => {
@@ -304,15 +333,24 @@ $("accept").onclick = async () => {
       4100: "相手が棄権しました。あなたの勝利です",
       4101: "先攻の棄権で後攻の勝利です",
       4102: "後攻の棄権で先攻の勝利です",
-      4001: "リンクが無効、または満室です",
+      4001: "招待リンクの期限か参加区分を確認してください。満室の可能性もあります",
       4003: "この端末はすでに対戦中です",
       4004: "待機時間が終了しました",
+      4005: "オンライン利用は停止中です",
+      4006: "参加条件を確認してください",
       4010: "満員です。しばらくしてからお試しください",
     };
     finish(
       why[code] ||
         (paired ? "相手が退出、または通信が切れました" : "通信が終了しました"),
     );
+    if (code === 4005 || code === 4006) {
+      show("next", false);
+      set(
+        "hint",
+        "設定から利用区分とMC番号を確認できます。お問い合わせはサポートへ。",
+      );
+    }
   };
 };
 function finish(reason) {
@@ -336,6 +374,7 @@ function finish(reason) {
     "vote",
     "track",
     "voice",
+    "listen",
     "mic",
   ])
     show(id, false);
@@ -356,6 +395,15 @@ async function requestWake() {
     else lock = current;
   } catch {}
 }
+window.addEventListener("storage", ({ key }) => {
+  if (closed || !["mcAccess", "mcBracket", "mcId", null].includes(key)) return;
+  if (phase === "home") {
+    if ($("rules").open && !verifyAccess()) $("rules").close();
+  } else if (key === "mcId" || !verifyAccess()) {
+    finish("参加の同意または端末情報が変更されました");
+    show("next", false);
+  }
+});
 window.addEventListener("pagehide", () => {
   player.stop();
   if (connection) finish("終了しました");
@@ -384,6 +432,32 @@ async function requestMic() {
   }
 }
 $("mic").onclick = requestMic;
+function refreshPeers() {
+  show(
+    "listen",
+    paired &&
+      !closed &&
+      phase !== "vote" &&
+      (phase === "turn" || privateChat()),
+  );
+  for (let id = 0; id < 2; id++) {
+    const key = "peer" + id;
+    show(key, id !== role);
+    const off = audio.isPeerMuted(id);
+    set(
+      key,
+      (judge ? (id === 0 ? "先攻" : "後攻") : "相手") +
+        (off ? "の消音を解除" : "を消音"),
+    );
+    $(key).setAttribute("aria-pressed", String(off));
+  }
+}
+for (let id = 0; id < 2; id++)
+  $("peer" + id).onclick = () => {
+    if (closed || !paired || id === role) return;
+    audio.setPeerMuted(id, !audio.isPeerMuted(id));
+    refreshPeers();
+  };
 $("mute").onclick = () => {
   audio.setMuted(!audio.muted);
   refreshMic();
@@ -391,6 +465,7 @@ $("mute").onclick = () => {
 function refreshMic() {
   if (closed || !paired || judge || reporting || !audio) return;
   const talk = phase === "room" || phase === "over";
+  set("mic", privateChat() ? "マイクを許可して通話" : "対戦用マイクを許可");
   show("mic", talk && !requesting && !audio.hasMic);
   show("voice", phase !== "vote");
   show("mute", audio.hasMic);
@@ -405,9 +480,11 @@ function refreshMic() {
         : audio.muted || document.hidden
           ? "ミュート中"
           : talk
-            ? audio.talking
-              ? "2人で通話中"
-              : "通話を準備中…"
+            ? !privateChat()
+              ? "マイクOFF"
+              : audio.talking
+                ? "2人で通話中"
+                : "通話を準備中…"
             : turn % 2 === role
               ? audio.elapsed < 240 / track.bpm
                 ? "4拍後にマイクON"
@@ -432,7 +509,9 @@ function refreshMic() {
         : phase === "turn"
           ? "自分の8小節だけ声が届きます。"
           : talk
-            ? "試合前後の通話は2人だけに聞こえます。"
+            ? privateChat()
+              ? "試合前後の通話は2人だけに聞こえます。"
+              : "自分の8小節以外は声が届きません。"
             : "",
   );
 }
@@ -464,10 +543,17 @@ function jury() {
   );
 }
 function onEvent(m) {
-  if (m.type === "blocked" || m.type === "failed")
-    return finish(
-      m.type === "blocked" ? "ブロックしました" : "保存できませんでした",
-    );
+  if (m.type === "blocked" || m.type === "failed") {
+    finish(m.type === "blocked" ? "ブロックしました" : "保存できませんでした");
+    if (m.receipt)
+      set(
+        "hint",
+        "通報を受け付けました。受付番号 " +
+          String(m.receipt).slice(0, 8).toUpperCase() +
+          " をお控えください。原則48時間以内に運営が確認します。",
+      );
+    return;
+  }
   if (reporting) return;
   if (m.type === "waiting") {
     show("radar", true);
@@ -479,7 +565,7 @@ function onEvent(m) {
       "hint",
       judge
         ? "試合開始前の2人に合流します。"
-        : "ほかのMCが参加すると対戦が決まります。",
+        : "同じ年齢区分のMCが参加すると対戦が決まります。",
     );
     return;
   }
@@ -541,6 +627,7 @@ function onEvent(m) {
     );
   }
   jury();
+  refreshPeers();
   show("share", false);
   show("fighters", true);
   show("safety", true);
@@ -558,7 +645,7 @@ function onEvent(m) {
   if (phase === "room") {
     ready = !!m.ready[role];
     if (firstPair) {
-      audio.mode(judge ? "silent" : "chat");
+      audio.mode(!judge && privateChat() ? "chat" : "silent");
       if (!judge) requestMic();
     }
     set(
@@ -611,7 +698,7 @@ function onEvent(m) {
     );
   } else if (phase === "over") {
     ready = false;
-    audio.mode(judge ? "silent" : "chat");
+    audio.mode(!judge && privateChat() ? "chat" : "silent");
     set("status", "バトル終了");
     set(
       "hint",
@@ -655,6 +742,7 @@ if (location.hash && !/^[0-9a-f]{32}$/.test(invite))
   finish("招待リンクが無効です");
 else if (invite) rules("join");
 else if (params.has("admin") && !native) openAdmin();
+else if (params.has("access")) showAccess();
 else if (params.has("match")) rules("find");
 else if (params.has("judge")) rules("judge");
 else if (params.has("invite")) rules("create");

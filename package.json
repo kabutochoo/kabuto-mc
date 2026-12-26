@@ -1,7 +1,7 @@
 {
-  "name": "gokusen-mc",
+  "name": "kabuto-mc",
   "version": "1.0.0",
-  "description": "極戦MCバトル",
+  "description": "カブトMCバトル",
   "main": "index.js",
   "scripts": {
     "start": "expo start --ios",
@@ -11,7 +11,8 @@
     "test": "npm run check && npm run build && node tests/integration.mjs",
     "test:call": "node tests/integration.mjs",
     "test:library": "npm run build && node tests/library.mjs",
-    "test:smoke": "node tests/smoke.mjs && node tests/webview.mjs"
+    "test:smoke": "node tests/smoke.mjs && node tests/webview.mjs",
+    "test:safety": "npm run build && node tests/admin-moderation.mjs && node tests/access.mjs"
   },
   "keywords": [],
   "author": "",

@@ -276,3 +276,125 @@ dialog.admin:has(.ad-login:not([hidden])) {
     gap: 6px;
   }
 }
+/* Moderation inbox */
+.admin .ad-filters,
+.admin .ad-summary,
+.admin .ad-case-heading,
+.admin .ad-decisions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+}
+.admin .ad-filters input {
+  flex: 1;
+}
+.admin .ad-filters select {
+  min-width: 0;
+  max-width: 48%;
+  padding: 0 8px;
+  border-radius: 14px;
+  background: #232326;
+  border: 1px solid #39393e;
+  color: var(--text);
+  font-size: 16px;
+  height: 50px;
+}
+.admin .ad-summary {
+  font-size: 14px;
+}
+.admin .ad-guidance {
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.admin .ad-reports a {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 12px 0;
+  font-size: 14px;
+}
+.admin article.ad-case {
+  display: block;
+  border: 0;
+  border-radius: 16px;
+  padding: 14px;
+  margin-bottom: 10px;
+  background: #222226;
+  overflow-wrap: anywhere;
+}
+.admin .ad-case-heading {
+  margin-block: 6px;
+}
+.admin .ad-case span {
+  white-space: nowrap;
+  font-size: 13px;
+  border-radius: 20px;
+  padding: 3px 9px;
+}
+.admin .ad-new {
+  color: var(--yellow);
+  background: #423712;
+}
+.admin .ad-done {
+  color: #84e5aa;
+  background: #19352b;
+}
+.admin .ad-case > strong {
+  margin-block: 3px;
+  font-size: 14px;
+}
+.admin .ad-case summary {
+  padding: 12px 0;
+  font-size: 14px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.admin .ad-case .ad-decisions {
+  margin-top: 10px;
+}
+.admin .ad-decisions button {
+  flex: 1;
+  background: #333338;
+  line-height: 1.25;
+}
+.admin .ad-stop {
+  color: #ff8c83;
+}
+.admin .ad-confirm {
+  color: var(--text);
+  padding: 20px;
+  background: #222226;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  width: min(370px, 91vw);
+}
+.admin .ad-confirm::backdrop {
+  background: #000a;
+  backdrop-filter: blur(5px);
+}
+.admin .ad-confirm h3 {
+  font-size: 19px;
+}
+.admin .ad-confirm strong {
+  display: block;
+  margin: 6px 0 14px;
+}
+.admin .ad-confirm button {
+  width: 100%;
+  min-height: 46px;
+  margin-top: 12px;
+  background: #38383d;
+  font-size: 16px;
+}
+.admin .ad-confirm button:last-child {
+  background: transparent;
+}
+@media (max-width: 369px) {
+  .admin .ad-filters input {
+    padding-inline: 7px;
+  }
+  .admin .ad-filters input::placeholder {
+    font-size: 13px;
+  }
+}

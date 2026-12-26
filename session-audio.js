@@ -28,15 +28,24 @@ function waitForCandidates(peer) {
 }
 
 export class BattleAudio {
-  constructor({ signal, done, error, changed, volume = 0.8 }) {
+  constructor({
+    signal,
+    done,
+    error,
+    changed,
+    volume = 0.8,
+    allowChat = false,
+  }) {
     this.signal = signal;
     this.done = done;
     this.error = error;
     this.changed = changed;
     this.volume = clamp(volume);
+    this.allowChat = allowChat === true;
     this.muted = false;
+    this.mutedPeers = new Set();
     this.links = new Map();
-    this.sources = new Set();
+    this.sources = new Map();
     this.heard = [0, 0, 0, 0];
     this.id = -1;
     this.state = "silent";
@@ -78,6 +87,7 @@ export class BattleAudio {
   }
   get talking() {
     return (
+      this.allowChat &&
       this.state === "chat" &&
       this.id < 2 &&
       this.connected &&
@@ -183,10 +193,12 @@ export class BattleAudio {
       if (this.closed || track.readyState !== "live")
         throw new Error(MICROPHONE_ERROR);
       this.input = this.ctx.createMediaStreamSource(stream);
-      this.talk = this.processor("talk");
-      this.talk.port.onmessage = ({ data }) => {
-        if (this.talking) this.send(1 - this.id, data);
-      };
+      if (this.allowChat) {
+        this.talk = this.processor("talk");
+        this.talk.port.onmessage = ({ data }) => {
+          if (this.talking) this.send(1 - this.id, data);
+        };
+      }
       this.booth = this.processor("booth");
       this.track = track;
       this.update();
@@ -229,6 +241,20 @@ export class BattleAudio {
     this.update();
   }
 
+  isPeerMuted(id) {
+    return this.mutedPeers.has(id);
+  }
+
+  setPeerMuted(id, muted) {
+    if (this.closed || id === this.id || (id !== 0 && id !== 1)) return;
+    if (muted) {
+      this.mutedPeers.add(id);
+      // Stop both the current packet and any already queued for this MC.
+      this.stopPlayback(id);
+    } else this.mutedPeers.delete(id);
+    this.update();
+  }
+
   setVolume(volume) {
     if (!Number.isFinite(volume)) return;
     this.volume = clamp(volume);
@@ -259,6 +285,8 @@ export class BattleAudio {
       this.hasMic,
       talking,
       this.muted,
+      this.isPeerMuted(0),
+      this.isPeerMuted(1),
       document.hidden,
     ].join();
     if (status === this.status) return;
@@ -373,6 +401,10 @@ export class BattleAudio {
   }
 
   mode(state, index = -1, delayMs = 0) {
+    // Chat is strictly opt-in for the two MCs in an invitation room.
+    if (state === "chat" && (!this.allowChat || this.id === 2))
+      state = "silent";
+    if (state !== "turn") index = -1;
     if (this.closed || (state === this.state && this.index === index)) return;
     clearTimeout(this.timer);
     this.stopPlayback();
@@ -419,7 +451,10 @@ export class BattleAudio {
   }
 
   send(to, pcm) {
-    if (!this.open(to)) return false;
+    if (this.closed || document.hidden || !this.open(to)) return false;
+    if (this.state === "chat") {
+      if (!this.talking || to !== 1 - this.id) return false;
+    } else if (!this.mine || this.start == null || this.finished) return false;
     const { pipe } = this.links.get(to);
     if (pipe.bufferedAmount > PACKET_BYTES * 8) return false;
     const frame = new Int16Array(SAMPLES + 2);
@@ -446,9 +481,18 @@ export class BattleAudio {
     const frame = new Int16Array(data);
     if (frame[0] !== this.match || frame[1] !== this.index + 1) return;
     if (this.state === "chat") {
-      if (this.id === 2 || from !== 1 - this.id) return;
+      if (!this.allowChat || this.id === 2 || from !== 1 - this.id) return;
     } else if (this.state !== "turn" || from !== this.index % 2) return;
     const now = this.ctx.currentTime;
+    if (this.isPeerMuted(from)) {
+      // Keep time and transport health without playing or counting a muted
+      // MC's mixed audio towards the judge's listening requirement.
+      if (this.state === "turn") {
+        this.start ??= now + 0.12;
+        this.lastAudio = performance.now();
+      }
+      return;
+    }
     // Bound the playout queue on jitter and reject a flood of late packets.
     if (this.next > now + 0.5) return;
     if (this.next < now || !this.next) this.next = now + 0.12;
@@ -468,7 +512,7 @@ export class BattleAudio {
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(this.output);
-    this.sources.add(source);
+    this.sources.set(source, from);
     source.onended = () => {
       this.sources.delete(source);
       source.disconnect();
@@ -477,14 +521,15 @@ export class BattleAudio {
     this.next += buffer.duration;
   }
 
-  stopPlayback() {
-    for (const source of this.sources) {
+  stopPlayback(from) {
+    for (const [source, sender] of this.sources) {
+      if (from !== undefined && sender !== from) continue;
       source.onended = null;
       source.stop();
       source.disconnect();
+      this.sources.delete(source);
     }
-    this.sources.clear();
-    this.next = 0;
+    if (!this.sources.size) this.next = 0;
   }
 
   fail(text) {

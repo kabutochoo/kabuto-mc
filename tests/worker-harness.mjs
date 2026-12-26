@@ -75,6 +75,7 @@ if (import.meta.main) {
     "/health",
     "/support",
     "/privacy",
+    "/terms",
   ]);
   const host = "127.0.0.1";
   const port = Number(process.env.PORT ?? 18968);

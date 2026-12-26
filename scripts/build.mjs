@@ -20,7 +20,7 @@ const { outputFiles } = await build({
 });
 const content = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text;
 const icon = readFileSync("assets/icon.png").toString("base64");
-const html = `<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#09090b"><meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="data:image/png;base64,${icon}"><title>極戦MCバトル</title><style>${content(".css")}</style><body><div id="root"></div><script>${content(".js").replaceAll("</script", "<\\/script")}</script></body></html>`;
+const html = `<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#09090b"><meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="data:image/png;base64,${icon}"><title>カブトMCバトル</title><style>${content(".css")}</style><body><div id="root"></div><script>${content(".js").replaceAll("</script", "<\\/script")}</script></body></html>`;
 const {
   outputFiles: [service],
 } = await build({
@@ -43,7 +43,7 @@ if (target === "site/worker") {
   copyFileSync("drizzle/0000_arena.sql", "site/drizzle/0000_arena.sql");
   writeFileSync(
     "site/README.md",
-    "# 極戦MCバトル\n\nWorker for https://github.com/kabutochoo/gokusen-mc. The site uses D1 for matching, votes and reports. Audio is sent only between peers.\n",
+    "# カブトMCバトル\n\nWorker for https://github.com/kabutochoo/kabuto-mc. The site uses D1 for matching, votes and reports. Audio is sent only between peers.\n",
   );
   writeFileSync(target + "/index.js", code);
 } else writeFileSync(target + "/index.mjs", code);

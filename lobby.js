@@ -32,7 +32,7 @@ function mountLobby({
 
   const ui = (name) => cover.querySelector(".lb-" + name);
   cover.innerHTML = `
-<div class="lb-brand"><div><h1>極戦 <span>MC</span> バトル</h1><div class="lb-meta"><span class="lb-net" role="status">接続中</span><span class="lb-count" hidden></span></div></div>
+<div class="lb-brand"><div><h1>カブト <span>MC</span> バトル</h1><div class="lb-meta"><span class="lb-net" role="status">接続中</span><span class="lb-count" hidden></span></div></div>
 <div class="lb-tools"><button class="lb-profile" aria-label="マイページ">${icon("profile")}</button><button class="lb-settings" aria-label="設定">${icon("gear")}</button></div></div>
 <section class="lb-hero"><div class="lb-disc" aria-hidden="true">${vinyl}</div>
 <div><strong>オンライン対戦</strong><p>1対1　·　8小節 × 2本</p></div></section>

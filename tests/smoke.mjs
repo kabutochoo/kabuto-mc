@@ -68,18 +68,26 @@ try {
   console.log(
     "PASS: WebKit 320/390/430px, preview, solo practice, profile persistence",
   );
+  async function confirmAdult(p) {
+    await p.click("#ageAdult");
+    await p.click("#confirmAge");
+    await p.check("#termsCheck");
+    await p.click("#agree");
+    assert.match(await p.innerText("#policy"), /通話/);
+    await p.click("#accept");
+  }
   const a = await page(),
     b = await page();
   await a.click("#enter");
   await a.getByText("ルームを作る", { exact: true }).click();
-  await a.click("#accept");
+  await confirmAdult(a);
   await a.click("#share");
   const invite = await a.evaluate(() => window.inviteURL);
   assert(invite?.startsWith(url + "/#"), "missing invite");
   await b.click("#enter");
   await b.fill("input", invite);
   await b.getByText("参加する", { exact: true }).click();
-  await b.click("#accept");
+  await confirmAdult(b);
   for (const p of [a, b])
     await p.getByText("2人で通話中", { exact: true }).waitFor();
   console.log("PASS: invite, two-way pre-match call");
