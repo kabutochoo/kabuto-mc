@@ -42,11 +42,46 @@ for (const bpm of [60, 96, 127, 156, 200]) {
   });
 }
 
+test("Beat boundaries stay aligned at every supported integer BPM", () => {
+  for (let bpm = 60; bpm <= 200; bpm++) {
+    for (const turns of [1, 4]) {
+      const end = 4 + 32 * turns;
+      for (let n = 0; n < end; n++) {
+        const { turn, count, bar, beat, progress } = battlePosition(
+          (n * 60) / bpm,
+          bpm,
+          turns,
+        );
+        assert.equal(count, Math.max(0, 4 - n));
+        assert.equal(turn, Math.max(0, Math.floor((n - 4) / 32)));
+        assert.equal(bar, n < 4 ? 0 : 1 + (Math.floor((n - 4) / 4) % 8));
+        assert.equal(beat, 1 + (n % 4));
+        assert.ok(progress >= 0 && progress <= 1);
+      }
+      const finish = (end * 60) / bpm;
+      // A time in seconds can round just below the mathematical endpoint at
+      // e.g. 163 BPM. Only the visual fraction has a floating-point tolerance.
+      const last = battlePosition(finish, bpm, turns);
+      assert.equal(last.turn, turns - 1);
+      assert.equal(last.bar, 8);
+      assert.equal(last.beat, 4);
+      assert.equal(last.count, 0);
+      assert.ok(Math.abs(last.progress - 1) <= 8 * Number.EPSILON);
+      assert.equal(battlePosition(finish + 1 / 48000, bpm, turns).progress, 1);
+    }
+  }
+});
+
 // A non-zero marker on EVERY frame makes a gap at any of the three seams
 // detectable. Feed the same mic throughout, including during the opponent.
 for (const [rate, bpm, role, turns] of [
+  ...[88, 154, 156, 163].flatMap((bpm) =>
+    [44100, 48000].flatMap((rate) => [
+      [rate, bpm, 0, 4],
+      [rate, bpm, 1, 4],
+    ]),
+  ),
   [48000, 120, 0, 4],
-  [48000, 156, 1, 4],
   [44100, 127, 1, 4],
   [16000, 200, 2, 4],
   [8000, 60, -1, 4],
