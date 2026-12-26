@@ -1,0 +1,259 @@
+dialog.sheet {
+  position: fixed;
+  inset: auto 0 0;
+  box-sizing: border-box;
+  margin: auto auto 0;
+  padding: 0;
+  width: min(100vw, 480px);
+  max-width: 100vw;
+  max-height: calc(100dvh - max(16px, env(safe-area-inset-top)));
+  border-radius: 22px 22px 0 0;
+  border: 0;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--text);
+  color-scheme: dark;
+  font:
+    500 16px/1.45 -apple-system,
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  letter-spacing: normal;
+}
+dialog.sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog.sheet::backdrop {
+  background: rgb(0 0 0 / 62%);
+}
+dialog.sheet * {
+  box-sizing: border-box;
+}
+dialog.sheet :is(p, ol, form, h2) {
+  font: inherit;
+  color: inherit;
+  letter-spacing: normal;
+  margin: 0;
+  padding: 0;
+}
+dialog.sheet .sheet-top {
+  display: grid;
+  grid-template-columns: 64px 1fr 64px;
+  align-items: center;
+  min-height: 60px;
+  padding-inline: 10px;
+  border-bottom: 1px solid var(--line);
+}
+dialog.sheet h2 {
+  text-align: center;
+  grid-column: 2;
+  font-size: 17px;
+  font-weight: 700;
+}
+dialog.sheet .sheet-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 18px max(26px, env(safe-area-inset-bottom));
+}
+dialog.sheet .sheet-content > * {
+  flex: none;
+}
+dialog.sheet :is(button, a) {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  min-height: 44px;
+  margin: 0;
+  width: auto;
+  border: none;
+  padding: 0;
+  background: none;
+  border-radius: 0;
+  color: var(--yellow);
+  font: inherit;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+dialog.sheet [hidden] {
+  display: none;
+}
+dialog.sheet :is(button, a):active {
+  opacity: 0.65;
+}
+dialog.sheet :disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+dialog.sheet :is(button, a, input):focus-visible {
+  outline: 2px solid var(--yellow);
+  outline-offset: -2px;
+}
+dialog.sheet .close {
+  font-weight: 700;
+}
+dialog.sheet .close,
+dialog.sheet .back {
+  border-radius: 10px;
+}
+dialog.sheet h2:focus {
+  outline: none;
+}
+dialog.sheet .gold,
+dialog.sheet .counter {
+  color: var(--yellow);
+}
+dialog.sheet :is(.primary, .secondary, .listen) {
+  background: var(--yellow);
+  border-radius: 14px;
+  min-height: 50px;
+  color: #16150f;
+  font-weight: 700;
+}
+dialog.sheet .secondary {
+  background: rgb(255 255 255 / 8%);
+  color: var(--text);
+}
+dialog.sheet .danger,
+dialog.sheet .secondary.danger {
+  color: #ff8f8a;
+}
+dialog.sheet .group {
+  border-radius: 16px;
+  background: rgb(255 255 255 / 5%);
+  list-style: none;
+  padding-inline: 16px;
+  overflow: hidden;
+}
+dialog.sheet .group > * + * {
+  border-top: 1px solid var(--line);
+}
+dialog.sheet :is(.route, .pair, .field) {
+  display: flex;
+  width: 100%;
+  min-height: 50px;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  color: var(--text);
+  gap: 10px;
+}
+dialog.sheet .route::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-right: 3px;
+  border-right: solid 2px var(--muted);
+  border-top: solid 2px var(--muted);
+  transform: rotate(45deg);
+}
+dialog.sheet li.pair {
+  padding-block: 12px;
+}
+dialog.sheet .pair > :last-child {
+  flex-shrink: 0;
+}
+dialog.sheet .pair > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+dialog.sheet .hint {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+  font-weight: 400;
+}
+dialog.sheet .step,
+dialog.sheet .player {
+  padding-block: 16px;
+  font-weight: 700;
+}
+dialog.sheet .step .hint,
+dialog.sheet .empty .hint {
+  margin-top: 4px;
+}
+dialog.sheet .empty {
+  text-align: center;
+  padding: 26px 0;
+  font-weight: 700;
+}
+dialog.sheet form {
+  display: grid;
+  gap: 12px;
+}
+dialog.sheet .field {
+  flex-wrap: wrap;
+}
+dialog.sheet .group .field {
+  padding: 16px 0 8px;
+  gap: 4px;
+}
+dialog.sheet .counter {
+  font-size: 14px;
+}
+dialog.sheet input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0 14px;
+  height: 50px;
+  font: inherit;
+  font-size: 16px;
+  background: rgb(0 0 0 / 20%);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--text);
+  caret-color: var(--yellow);
+}
+dialog.sheet input::placeholder {
+  color: var(--muted);
+}
+dialog.sheet input[type="range"] {
+  padding: 0;
+  height: 44px;
+  accent-color: var(--yellow);
+  background: none;
+  border: 0;
+}
+dialog.sheet .track-name {
+  font-size: 20px;
+}
+dialog.sheet .listen {
+  min-height: 44px;
+  min-width: 92px;
+  font-size: 15px;
+  border-radius: 24px;
+}
+dialog.sheet progress {
+  width: 100%;
+  display: block;
+  height: 5px;
+  margin-block: 18px 10px;
+  accent-color: var(--yellow);
+  background: var(--line);
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  appearance: none;
+}
+dialog.sheet progress::-webkit-progress-bar {
+  background: var(--line);
+}
+dialog.sheet progress::-webkit-progress-value {
+  background: var(--yellow);
+}
+@media (min-width: 540px) {
+  dialog.sheet {
+    inset: 0;
+    margin: auto;
+    border-radius: 22px;
+    max-height: 85dvh;
+  }
+}

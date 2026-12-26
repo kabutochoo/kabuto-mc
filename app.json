@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "極戦MCバトル",
+    "icon": "./assets/icon.png",
+    "slug": "gokusen-mc",
+    "version": "1.0.0",
+    "platforms": [
+      "ios",
+      "web"
+    ],
+    "web": {
+      "bundler": "metro"
+    },
+    "ios": {
+      "bundleIdentifier": "com.kabuto-tadou.gokusenmc",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "試合前後に相手と通話し、試合では自分の8小節を相手と審査員に届けるために使います。"
+      }
+    },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "enableBackgroundPlayback": false,
+          "microphonePermission": "試合前後に相手と通話し、試合では自分の8小節を相手と審査員に届けるために使います。"
+        }
+      ]
+    ],
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark"
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "name": "gokusen-mc",
+  "version": "1.0.0",
+  "description": "極戦MCバトル",
+  "main": "index.js",
+  "scripts": {
+    "start": "expo start --ios",
+    "build": "node scripts/build.mjs",
+    "dev": "npm run build && node tests/worker-harness.mjs",
+    "check": "node --test tests/*.test.mjs",
+    "test": "npm run check && npm run build && node tests/integration.mjs",
+    "test:call": "node tests/integration.mjs",
+    "test:library": "npm run build && node tests/library.mjs",
+    "test:smoke": "node tests/smoke.mjs && node tests/webview.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "commonjs",
+  "dependencies": {
+    "@expo-google-fonts/dela-gothic-one": "^0.4.1",
+    "expo": "~58.1.5",
+    "expo-audio": "~58.0.12",
+    "expo-font": "~58.0.12",
+    "expo-linear-gradient": "~58.0.4",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "^15.16.0",
+    "react-native-webview": "^14.0.1"
+  },
+  "devDependencies": {
+    "@expo/metro-runtime": "^58.0.19",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "react-native-web": "^0.21.4"
+  },
+  "private": true
+}

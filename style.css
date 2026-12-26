@@ -1,0 +1,386 @@
+:root {
+  color-scheme: dark;
+  --text: #f6f6f8;
+  --muted: #aaaab2;
+  --panel: #1c1c1f;
+  --line: #36363a;
+  --yellow: #ffda23;
+  --bg: #09090b;
+  --display: -apple-system, system-ui, sans-serif;
+  font: 16px/1.45 var(--display);
+  background: var(--bg);
+  color: var(--text);
+  -webkit-text-size-adjust: 100%;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+#root {
+  max-width: 520px;
+  margin: auto;
+  padding: max(12px, env(safe-area-inset-top)) 18px
+    max(14px, env(safe-area-inset-bottom));
+  display: block;
+  min-height: 100dvh;
+}
+button,
+input,
+select {
+  font: inherit;
+}
+button {
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  background: none;
+  min-height: 44px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  font-weight: 600;
+}
+button:active {
+  opacity: 0.6;
+  transform: scale(0.986);
+}
+button:focus-visible {
+  outline: 2px solid var(--yellow);
+  outline-offset: 2px;
+}
+button:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+a {
+  color: var(--yellow);
+}
+#arena {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(
+    100dvh - max(14px, env(safe-area-inset-bottom)) -
+      max(12px, env(safe-area-inset-top))
+  );
+  gap: 12px;
+}
+.roomHead,
+#track,
+#voice,
+#target {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.roomHead strong {
+  font-size: 19px;
+  letter-spacing: -0.7px;
+}
+.roomHead span {
+  background: var(--yellow);
+  color: #0b0b0b;
+  margin: 0 4px;
+  padding: 1px 4px;
+  font-weight: 900;
+}
+#exit {
+  color: var(--yellow);
+  font-size: 15px;
+}
+#battle,
+#stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+}
+#fighters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#fighters div {
+  flex: 1;
+  min-width: 0;
+  border-radius: 18px;
+  border: 1px solid transparent;
+  background: var(--panel);
+  padding: 11px 6px;
+}
+#fighters .active {
+  border-color: var(--yellow);
+  background: #2f2a16;
+  color: var(--yellow);
+}
+#fighters small {
+  color: var(--muted);
+  font-size: 13px;
+}
+#fighters b {
+  color: var(--muted);
+  font-size: 14px;
+}
+#fighters strong {
+  display: block;
+  font-size: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#jury {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 8px;
+}
+#stage {
+  align-items: center;
+  justify-content: center;
+  padding: 12px 0;
+}
+#role {
+  font-size: 14px;
+  color: var(--yellow);
+  font-weight: 700;
+}
+#stage h2 {
+  font-size: clamp(21px, 5.9vw, 28px);
+  line-height: 1.35;
+  letter-spacing: -0.05em;
+  margin: 10px 0;
+}
+#stage p,
+.modal p {
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--muted);
+  margin: 8px auto;
+}
+#clock {
+  width: 100%;
+}
+#bar,
+.practice strong {
+  display: block;
+  font-size: min(26vw, 14dvh);
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+#segments {
+  display: flex;
+  gap: 6px;
+  width: 90%;
+  margin: 15px auto 6px;
+}
+#segments i {
+  height: 7px;
+  flex: 1;
+  background: var(--line);
+  border-radius: 4px;
+}
+#segments .on {
+  background: var(--yellow);
+}
+#hint {
+  max-width: 22em;
+}
+#radar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 102px;
+  height: 102px;
+  color: var(--yellow);
+  margin: 25px;
+}
+#radar b {
+  font-size: 24px;
+  font-weight: 900;
+}
+#radar i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--yellow);
+  animation: wave 2s ease-out infinite;
+}
+#radar i + i {
+  animation-delay: -1s;
+}
+@keyframes wave {
+  0% {
+    transform: scale(0.6);
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #radar i {
+    animation: none;
+  }
+}
+#actions {
+  display: grid;
+  gap: 9px;
+}
+#actions > button,
+.modal button,
+#vote button {
+  width: 100%;
+  min-height: 50px;
+  border-radius: 16px;
+  background: var(--panel);
+  font-size: 16px;
+  padding: 12px;
+  font-weight: 700;
+}
+#actions .primary,
+.modal .primary,
+#vote button {
+  background: var(--yellow);
+  color: #141414;
+}
+#actions #safety,
+#giveup {
+  background: transparent;
+  color: #ff8585;
+  min-height: 44px;
+  font-size: 14px;
+}
+#track,
+#voice {
+  background: var(--panel);
+  border-radius: 16px;
+  padding: 8px 14px;
+}
+#track small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+#track button,
+#voice button {
+  color: var(--yellow);
+  font-size: 15px;
+}
+#micStatus {
+  font-size: 14px;
+  font-weight: 600;
+}
+#micStatus:before {
+  content: "";
+  display: inline-block;
+  margin: 0 7px 2px 0;
+  width: 8px;
+  height: 8px;
+  background: var(--muted);
+  border-radius: 50%;
+}
+.sending #micStatus:before {
+  background: #37d779;
+}
+#note {
+  font-size: 13px;
+  text-align: center;
+  color: var(--muted);
+  margin: 0;
+}
+#note:empty {
+  display: none;
+}
+#vote {
+  display: flex;
+  gap: 10px;
+}
+dialog.modal {
+  padding: 24px 20px 20px;
+  border-radius: 26px;
+  border: 1px solid var(--line);
+  background: #1e1e22;
+  width: min(91vw, 410px);
+  color: #fff;
+  max-height: 90dvh;
+}
+.modal::backdrop {
+  background: #000b;
+  backdrop-filter: blur(5px);
+}
+.modal h2 {
+  margin: 0 0 14px;
+  font-size: 23px;
+  letter-spacing: -0.04em;
+}
+.modal button {
+  margin-top: 10px;
+  background: #323236;
+}
+.modal p {
+  color: #ceced2;
+  font-size: 15px;
+}
+.modal select {
+  background: var(--panel);
+  padding: 9px;
+  border-radius: 10px;
+}
+.practice {
+  text-align: center;
+}
+.practice small {
+  font-size: 14px;
+  color: var(--yellow);
+}
+.practice h2 {
+  margin-top: 12px;
+}
+.practice progress {
+  width: 100%;
+  accent-color: var(--yellow);
+  margin: 8px 0;
+}
+@media (max-height: 715px) {
+  #arena,
+  #actions {
+    gap: 5px;
+  }
+  #stage {
+    padding: 0;
+  }
+  #fighters div {
+    padding: 6px;
+  }
+  #voice,
+  #track {
+    padding: 4px 12px;
+  }
+  #stage h2 {
+    margin: 3px 0;
+  }
+  #jury {
+    margin: 3px;
+  }
+  #actions > button {
+    min-height: 44px;
+  }
+}
+#track > div,
+.practice small,
+.sheet .track-name {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+#track button {
+  flex: none;
+}
