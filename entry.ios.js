@@ -13,17 +13,15 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import {
-  useAudioPlayer,
-  useAudioPlayerStatus,
-  setAudioModeAsync,
-} from "expo-audio";
+import { useAudioPlayer, setAudioModeAsync } from "expo-audio";
 
+import { builtin, originalId } from "./fallback.mjs";
+import { selectableTracks } from "./beats.js";
 import {
   readProfile,
   statsOf,
   withRecord,
-  pulse,
+  battlePosition,
   invitation,
 } from "./record.mjs";
 import Lobby from "./mobile/Lobby";
@@ -35,6 +33,20 @@ const base = (
   "https://kabuto-mc.kabuto-masaya.chatgpt.site"
 ).replace(/\/$/, "");
 const configKey = "gokusenMCProfile";
+// The original upload and the offline copy have distinct IDs. Never infer
+// that a different upload is the same recording from its title or tempo.
+function isBundled(track) {
+  return (
+    track?.id === builtin.id ||
+    (track?.id === originalId && track.bpm === builtin.bpm)
+  );
+}
+function featuredTrack(list) {
+  if (!Array.isArray(list)) return null;
+  const songs = selectableTracks(list);
+  return songs.find((song) => !isBundled(song)) ?? songs[0];
+}
+
 function TapClose({ onPress }) {
   return (
     <View style={{ paddingHorizontal: 18, backgroundColor: black }}>
@@ -141,89 +153,121 @@ function App() {
   const [pages, setPages] = useState([]),
     [room, setRoom] = useState(""),
     [health, setHealth] = useState(null);
-  const [mode, setMode] = useState(0),
-    [turn, setTurn] = useState(0),
-    [playing, setPlaying] = useState(false);
-
-  const generation = useRef(0);
-  const player = useAudioPlayer(require("./assets/midnight.m4a"), {
+  // null = stopped, 0 = preview, 1 = solo, 4 = alternating battle.
+  const [mode, setMode] = useState(null),
+    [elapsed, setElapsed] = useState(0);
+  const playing = mode !== null;
+  const playback = useRef(null);
+  const shortPlayer = useAudioPlayer(require("./assets/hatenko.m4a"), {
     updateInterval: 60,
   });
-  const status = useAudioPlayerStatus(player);
+  // One continuous file lets the MC change without restarting the player.
+  const battlePlayer = useAudioPlayer(require("./assets/hatenko-battle.m4a"), {
+    updateInterval: 60,
+  });
   const page = pages.at(-1);
-  const { count, bar, beat } = pulse(status.currentTime || 0);
+  const position = battlePosition(elapsed, builtin.bpm, mode || 1);
+  const { turn, count, bar, beat } = position;
   function update(next) {
     Settings.set({ [configKey]: JSON.stringify(next) });
     setProfile(next);
   }
-  const record = (result, beat = "MIDNIGHT") =>
+  const record = (result, beat = builtin.title) =>
     update(withRecord(profile, result, beat));
-  function stop() {
-    ++generation.current;
-    player.pause();
-    setMode(0);
-    setTurn(0);
-    setPlaying(false);
+  function cancelPlayback() {
+    const run = playback.current;
+    playback.current = null;
+    run?.subscription?.remove();
+    run?.player.pause();
   }
-  async function play(n, i = 0) {
-    const run = ++generation.current;
+  function stop() {
+    cancelPlayback();
+    setMode(null);
+    setElapsed(0);
+  }
+  async function play(n) {
+    cancelPlayback();
+    const player = n === 4 ? battlePlayer : shortPlayer;
+    const run = { player };
+    playback.current = run;
+    function failed() {
+      if (playback.current !== run) return;
+      stop();
+      Alert.alert("再生できませんでした");
+    }
     try {
       setMode(n);
-      setTurn(i);
-      setPlaying(true);
+      setElapsed(0);
       player.volume = profile.volume / 100;
-      await player.seekTo(0);
-      if (run === generation.current) player.play();
+      await player.seekTo(0, 0, 0);
+      if (playback.current !== run) return;
+      run.subscription = player.addListener(
+        "playbackStatusUpdate",
+        (status) => {
+          if (playback.current !== run) return;
+          if (status.error) return failed();
+          if (!status.didJustFinish) return setElapsed(status.currentTime || 0);
+          stop();
+          if (n) record(n === 1 ? "solo" : "local");
+        },
+      );
+      player.play();
     } catch {
-      if (run === generation.current) {
-        stop();
-        Alert.alert("再生できませんでした");
-      }
+      failed();
     }
   }
-  useEffect(() => {
-    if (!status.didJustFinish || !playing) return;
-    if (mode > 1 && turn + 1 < mode) play(mode, turn + 1);
-    else {
-      if (mode) record(mode === 1 ? "solo" : "local");
-      stop();
-    }
-  }, [status.didJustFinish]);
   useEffect(() => {
     if (!room) setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
     const sub = AppState.addEventListener("change", (next) => {
       if (next === "background" && !room) stop();
     });
-    return () => sub.remove();
-  }, [room, player]);
+    return () => {
+      sub.remove();
+      playback.current?.subscription?.remove();
+      playback.current = null;
+    };
+  }, [room, shortPlayer, battlePlayer]);
   useEffect(() => {
-    if (room || page || mode) return;
+    if (room || page || playing) return;
     let request;
     async function check() {
-      request = new AbortController();
-      const t = setTimeout(() => request.abort(), 8000);
-      try {
-        const response = await fetch(base + "/health", {
-          signal: request.signal,
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      const t = setTimeout(() => controller.abort(), 3000);
+      async function get(path) {
+        const response = await fetch(base + path, {
+          signal: controller.signal,
           cache: "no-store",
         });
-        const data = await response.json();
-        if (!cancelled) setHealth(data);
-      } catch {
-        if (!cancelled) setHealth({ online: false });
+        return response.ok ? response.json() : null;
+      }
+      try {
+        const [status, track] = await Promise.all([
+          get("/health").catch(() => null),
+          get("/tracks")
+            .then(featuredTrack)
+            .catch(() => null),
+        ]);
+        if (request !== controller) return;
+        const online = status?.online === true || !!track;
+        setHealth({ ...status, online, track: online ? track : builtin });
       } finally {
         clearTimeout(t);
       }
     }
-    let cancelled = false;
     check();
     const timer = setInterval(check, 20000);
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") check();
+    });
     return () => {
-      cancelled = true;
+      sub.remove();
       clearInterval(timer);
       request?.abort();
+      request = null;
     };
-  }, [room, page, mode]);
+  }, [room, page, playing]);
   const open = (page) => {
     if (page === "access") return online("access");
     if (page === "beats" && health?.online) return online("beats");
@@ -234,7 +278,12 @@ function App() {
     stop();
     setPages((x) => x.slice(0, -1));
   };
-  const preview = () => (playing ? stop() : play(0));
+  const directPreview = isBundled(health?.track);
+  function preview() {
+    if (playing) return stop();
+    if (!directPreview) return online("beats");
+    play(0);
+  }
   const link = (path) =>
     Linking.openURL(base + "/" + path).catch(() =>
       Alert.alert("ブラウザを開けませんでした"),
@@ -308,7 +357,9 @@ function App() {
               />
             ))}
           </View>
-          <Text style={s.body}>MIDNIGHT　·　96 BPM</Text>
+          <Text style={s.body}>
+            {builtin.title}　·　{builtin.bpm} BPM
+          </Text>
         </View>
         <Button sub onPress={stop}>
           終了
@@ -324,7 +375,6 @@ function App() {
     },
     preview,
     playing,
-    progress: playing ? Math.min(1, status.currentTime / 22.5) : 0,
     link,
   };
   return page ? (
@@ -332,6 +382,7 @@ function App() {
       key={page}
       {...props}
       page={page}
+      position={position}
       back={back}
       update={update}
       join={join}
@@ -342,6 +393,8 @@ function App() {
       stats={statsOf(profile)}
       online={online}
       health={health}
+      directPreview={directPreview}
+      progress={position.progress}
     />
   );
 }

@@ -11,10 +11,17 @@ export default function Lobby({
   online,
   practice,
   preview,
+  directPreview,
   playing,
   progress,
 }) {
   const { width, height } = useWindowDimensions();
+  const track = health?.track;
+  const action = playing
+    ? "試聴中"
+    : directPreview
+      ? "ビートを試聴"
+      : "一覧から試聴";
   const narrow = width < 372,
     compact = height < 750;
   const gap = compact ? 13 : Math.min(22, Math.round(height * 0.022));
@@ -31,8 +38,8 @@ export default function Lobby({
       "2人のラップを聴いて投票",
       () => online("judge"),
     ],
-    ["mic", "ひとりで練習", "マイクなしで8小節", () => practice(1)],
-    ["people", "1台で対戦", "2人で交互にラップ", () => practice(4)],
+    ["mic", "ひとりで練習", "マイクなしで8小節", () => practice(1), !health],
+    ["people", "1台で対戦", "2人で交互にラップ", () => practice(4), !health],
   ];
   return (
     <Screen>
@@ -144,9 +151,10 @@ export default function Lobby({
           </Tap>
         </LinearGradient>
         <View style={styles.group}>
-          {actions.map(([icon, title, sub, action], i) => (
+          {actions.map(([icon, title, sub, onPress, disabled], i) => (
             <Tap
-              onPress={action}
+              onPress={onPress}
+              disabled={disabled}
               style={[s.row, { gap: 15, paddingLeft: 17 }]}
               key={title}
             >
@@ -175,24 +183,47 @@ export default function Lobby({
         <View style={[styles.group, s.row, { padding: 12 }]}>
           <Tap
             onPress={() => open("beats")}
+            disabled={!health}
             style={[s.row, { flex: 1, gap: 13 }]}
           >
             <View style={{ overflow: "hidden", borderRadius: 10 }}>
               <SvgXml xml={album} width={49} height={49} />
             </View>
             <View style={{ flex: 1, gap: 3 }}>
-              <Text style={styles.rowTitle}>MIDNIGHT</Text>
+              <Text
+                style={styles.rowTitle}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+              >
+                {track?.title ?? "ビート一覧"}
+              </Text>
               <Text style={styles.sub} adjustsFontSizeToFit numberOfLines={1}>
-                96 BPM　·　{playing ? "試聴中" : "ビートを試聴"}
+                {track
+                  ? track.bpm + " BPM　·　" + action
+                  : health
+                    ? "一覧から試聴"
+                    : "読み込み中…"}
               </Text>
             </View>
           </Tap>
           <Tap
             style={[s.circle, { backgroundColor: cream }]}
-            label={playing ? "試聴を停止" : "ビートを試聴"}
+            label={
+              playing
+                ? "試聴を停止"
+                : directPreview
+                  ? "ビートを試聴"
+                  : "ビート一覧を開く"
+            }
+            disabled={!health}
             onPress={() => preview()}
           >
-            <Icon name={playing ? "stop" : "play"} color={black} size={21} />
+            <Icon
+              name={playing ? "stop" : directPreview ? "play" : "chevron"}
+              color={black}
+              size={21}
+            />
           </Tap>
           {playing && (
             <View

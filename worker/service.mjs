@@ -1,18 +1,27 @@
 import { infoPage } from "./info.mjs";
+import { builtin } from "../fallback.mjs";
 
 const out = (data, status = 200) =>
   Response.json(data, { status, headers: { "cache-control": "no-store" } });
-const track = { id: "midnight", title: "MIDNIGHT", bpm: 96 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const maxUpload = 16 * 1024 * 1024;
 const maxIdle = 30000;
+// One count-in and four consecutive eight-bar turns. Allow the last voice
+// packets to play out before switching to voting or invitation chat.
+const introBeats = 4;
+const turnBeats = 32;
+const turnCount = 4;
+const flowEnd = (room) =>
+  room.flowAt +
+  Math.ceil(((introBeats + turnBeats * turnCount) * 60000) / room.track.bpm) +
+  600;
 const reviewWindow = 48 * 60 * 60 * 1000;
 const retention = 30 * 24 * 60 * 60 * 1000;
 const expired = (room, time) =>
   Number.isFinite(room.until) && room.until < time;
 function activeRoom(room, users, time) {
   return (
-    (room.index === 4 || !expired(room, time)) &&
+    (room.index === turnCount || !expired(room, time)) &&
     room.ids.slice(0, 2).every((key) => {
       const user = users[key];
       return user && !user.closed && time - user.seen <= maxIdle;
@@ -30,7 +39,12 @@ function presence({ users, rooms }, time) {
     // Mirror session expiry without writing to D1 from a public status request.
     if (!activeRoom(room, users, time)) {
       for (const k of room.ids) live.delete(k);
-    } else if (room.index >= 0 && room.index < 4) battles++;
+    } else if (
+      room.index >= 0 &&
+      room.index < turnCount &&
+      (room.flowAt == null || time < flowEnd(room))
+    )
+      battles++;
   }
   return { online: true, players: live.size, battles };
 }
@@ -277,6 +291,7 @@ async function publish(req, env, action) {
   if (
     typeof id !== "string" ||
     !uuid.test(id) ||
+    id === builtin.id ||
     typeof title !== "string" ||
     !title.trim() ||
     [...title].length > 40 ||
@@ -307,7 +322,26 @@ async function publish(req, env, action) {
   if (response.status === 503) await env.BUCKET.delete(path);
   return response;
 }
+// Decode once on demand. A previously opened room may still need this beat
+// after an administrator publishes the first track.
+let fallbackBytes;
+function fallbackAudio() {
+  if (!fallbackBytes) {
+    const binary = atob(FALLBACK_WAV);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+    fallbackBytes = bytes;
+  }
+  return new Response(fallbackBytes, {
+    headers: {
+      "Content-Type": "audio/wav",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
 async function beatFile(env, id) {
+  if (id === builtin.id) return fallbackAudio();
   const state = await readArena(env.DB);
   const now = Date.now();
   const visible =
@@ -326,7 +360,7 @@ async function beatFile(env, id) {
     },
   });
 }
-async function admission(command, consent) {
+async function admission(command, consent, flow) {
   const match = /^(find|judge) ([a-f0-9]{32})$/.exec(command);
   const invite = /^(create|join) ([a-f0-9]{32}) ([a-f0-9]{32})$/.exec(command);
   if (!match && !invite) return null;
@@ -343,6 +377,7 @@ async function admission(command, consent) {
     room: invite?.[2],
     tag,
     cohort,
+    flow: flow === 1 ? 1 : undefined,
     groupSeal,
     conflict,
   };
@@ -394,12 +429,19 @@ function lifecycle(state, time) {
     r.ids.forEach((k) => (users[k].ready = false));
     all(r, "over", { winner });
   }
+  function endPerformance(r) {
+    delete r.flowAt;
+    if (r.ids.length === 2) return finish(r);
+    r.index = turnCount;
+    r.until = time + 45000;
+    all(r, "vote");
+  }
   function drop(key, code = 4002, receipt = { code: 4002 }) {
     const p = users[key],
       r = rooms[p?.room];
     if (r && r.ids[2] === key) {
       r.ids.pop();
-      if (r.index === 4) finish(r);
+      if (r.index === turnCount) finish(r);
       else all(r, "judgeLeft");
     } else if (r) {
       delete rooms[p.room];
@@ -415,35 +457,46 @@ function lifecycle(state, time) {
     }
     return retire(key, receipt);
   }
-  return { retired, retire, emit, all, lobby, finish, drop };
+  return { retired, retire, emit, all, lobby, finish, endPerformance, drop };
 }
 function expireSessions(state, time) {
-  const { drop, finish } = lifecycle(state, time);
+  const { drop, finish, endPerformance } = lifecycle(state, time);
   for (const [k, p] of Object.entries(state.users ?? {}))
     if (state.users[k] && time - p.seen > maxIdle) drop(k);
-  for (const r of Object.values(state.rooms ?? {}))
+  for (const r of Object.values(state.rooms ?? {})) {
+    if (r.flowAt != null) {
+      if (time >= flowEnd(r)) {
+        endPerformance(r);
+        continue;
+      }
+      // Derive the active MC from the original start, even after a missed
+      // poll. Clients switch on their audio clocks, never on these writes.
+      const elapsed = (time - r.flowAt) * r.track.bpm - introBeats * 60000;
+      const index = Math.floor(elapsed / (turnBeats * 60000));
+      r.index = Math.min(turnCount - 1, Math.max(0, index));
+    }
     if (expired(r, time)) {
-      if (r.index === 4) finish(r);
+      if (r.index === turnCount) finish(r);
       else drop(r.ids[0], 4004, { code: 4004 });
     }
+  }
 }
 function transact(state, me, cmds, ack, time, entry, seq) {
   const { users, rooms, blocks } = state;
-  const { retired, retire, emit, all, lobby, finish, drop } = lifecycle(
-    state,
-    time,
-  );
+  const { retired, retire, emit, all, lobby, finish, endPerformance, drop } =
+    lifecycle(state, time);
   function step(r) {
     ++r.index;
-    r.start = time;
-    if (r.index === 4) {
-      if (r.ids.length === 2) return finish(r);
-      r.until = time + 45000;
-      all(r, "vote");
-    } else {
-      r.until = time + 75000;
-      all(r, "turn", { index: r.index, at: time + 1800 });
+    if (r.index === 0 && r.ids.every((key) => users[key].flow === 1)) {
+      r.flowAt = time + 2000;
+      r.until = flowEnd(r) + maxIdle;
+      return all(r, "turn", { index: 0, at: r.flowAt, flow: 1 });
     }
+    // A room with even one older MC or judge uses the original protocol.
+    r.start = time;
+    if (r.index === turnCount) return endPerformance(r);
+    r.until = time + 75000;
+    all(r, "turn", { index: r.index, at: time + 1800 });
   }
   function pair(a, b) {
     return [a, b].sort().join(":");
@@ -465,7 +518,7 @@ function transact(state, me, cmds, ack, time, entry, seq) {
       cohort: users[ids[0]].cohort,
       track: pool.length
         ? pool[Math.floor(Math.random() * pool.length)]
-        : track,
+        : builtin,
       index: -1,
     });
     // The invitation deadline no longer applies once the guest has joined.
@@ -506,6 +559,7 @@ function transact(state, me, cmds, ack, time, entry, seq) {
       tag,
       cohort,
       groupSeal: entry.groupSeal,
+      flow: entry.flow,
       last: 0,
       rtcCount: 0,
       log: [],
@@ -574,7 +628,7 @@ function transact(state, me, cmds, ack, time, entry, seq) {
           me,
           battle &&
             battle.index >= 0 &&
-            battle.index < 4 &&
+            battle.index < turnCount &&
             battle.ids.indexOf(me) < 2
             ? 4100
             : 4002,
@@ -592,7 +646,7 @@ function transact(state, me, cmds, ack, time, entry, seq) {
           if (i === 2) {
             // An explicit selection stays valid after a turn, vote or rematch.
             if (match[2] !== undefined) slot = Number(match[2]);
-            else if (r.index >= 0 && r.index < 4) slot = r.index % 2;
+            else if (r.index >= 0 && r.index < turnCount) slot = r.index % 2;
           } else if ((i === 0 || i === 1) && match[2] === undefined) {
             slot = 1 - i;
           }
@@ -647,13 +701,14 @@ function transact(state, me, cmds, ack, time, entry, seq) {
         if (r.ids.slice(0, 2).every((k) => users[k].ready)) step(r);
       } else if (
         msg === "done" &&
+        r.flowAt == null &&
         r.index >= 0 &&
-        r.index < 4 &&
+        r.index < turnCount &&
         i === r.index % 2 &&
         time - r.start > 2160000 / r.track.bpm - 1500
       )
         step(r);
-      else if (i === 2 && r.index === 4 && /^vote [01]$/.test(msg))
+      else if (i === 2 && r.index === turnCount && /^vote [01]$/.test(msg))
         finish(r, +msg[5]);
     }
   }
@@ -702,8 +757,10 @@ export default {
       });
     if (path === "/publish" && req.method === "POST")
       return publish(req, env, url.searchParams.get("action"));
-    if (path === "/tracks" && req.method === "GET")
-      return out([track, ...enabledTracks(await readArena(env.DB))]);
+    if (path === "/tracks" && req.method === "GET") {
+      const songs = enabledTracks(await readArena(env.DB));
+      return out(songs.length ? songs : [builtin]);
+    }
     if (
       req.method === "GET" &&
       path.startsWith("/beats/") &&
@@ -746,7 +803,8 @@ export default {
       !["v2-adult", "v2-minor-guardian"].includes(batch.consent)
     )
       return out({ code: 4006 });
-    const entry = seq === 1 ? await admission(cmds[0], batch.consent) : null;
+    const entry =
+      seq === 1 ? await admission(cmds[0], batch.consent, batch.flow) : null;
     if (seq === 1 && !entry)
       return out({ code: /^(create|join) /.test(cmds[0]) ? 4001 : 4002 });
     return update(env.DB, (s) =>

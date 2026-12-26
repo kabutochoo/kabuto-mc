@@ -103,7 +103,10 @@ async function session(t, id, allowChat) {
   });
   t.after(() => audio.close());
   await audio.unlock();
+  // Use a deterministic 96 BPM fixture for the clock and packet boundaries.
   audio.id = id;
+  audio.beat = { id: "fixture", bpm: 96 };
+  audio.config = { config: true, bpm: 96, samples: new Float32Array(128) };
   const sent = [];
   for (const to of [0, 1, 2]) {
     if (to === id || (allowChat && to === 2)) continue;
@@ -221,4 +224,87 @@ test("Judge mutes only the selected MC, without a timeout or listening credit", 
   audio.play(0, packet(2, 0));
   assert(audio.isPeerMuted(0));
   assert.deepEqual(audio.heard, [0, 0, 0, 0]);
+});
+
+test("A continuous battle closes private chat and rejects stale voice at each boundary", async (t) => {
+  const { audio, mic, sent, playback } = await session(t, 0, true);
+  audio.mode("chat");
+  assert.equal(mic.enabled, true);
+  audio.mode("turn", 0, 2000, true);
+  assert.equal(mic.enabled, false);
+  const node = audio.sequence;
+  assert.equal(node.messages[0].turns, 4);
+  assert.equal(node.messages[0].start, 3);
+  audio.talk.emit(pcm);
+  audio.play(1, packet(1)); // private chat is now closed
+  audio.play(1, packet(1, 1)); // second verse has not started
+  assert.equal(playback.length, 0);
+  assert.deepEqual(sent, []);
+  node.emit({ warm: 0 });
+  assert.equal(mic.enabled, true);
+  assert.equal(audio.send(1, pcm), false, "no count-in voice");
+  node.emit({ turn: 0 });
+  audio.ctx.currentTime = audio.start + 2.55;
+  audio.wallStart = performance.now() - 2550;
+  node.emit({ turn: 0, pcm: pcm.slice() });
+  assert.deepEqual(sent, [[1, 1]]);
+  node.emit({ turn: 1 });
+  assert.equal(mic.enabled, false);
+  node.emit({ turn: 0, pcm: pcm.slice() });
+  assert.equal(sent.length, 1);
+  audio.ctx.currentTime = audio.start + 22.55;
+  audio.play(1, packet(1, 1));
+  assert.equal(playback.length, 1);
+  audio.setPeerMuted(1, true);
+  assert.equal(node.messages.at(-1).silentPeers, 2);
+  assert.equal(playback[0].stopped, true);
+  audio.setPeerMuted(1, false);
+  assert.equal(node.messages.at(-1).silentPeers, 0);
+  audio.ctx.currentTime = audio.start + 42.56;
+  node.emit({ turn: 2 });
+  audio.play(1, packet(1, 1)); // in-flight last syllable is allowed
+  assert.equal(playback.length, 2);
+  audio.ctx.currentTime += 1;
+  audio.play(1, packet(1, 1));
+  assert.equal(
+    playback.length,
+    2,
+    "late audio cannot queue into a new MC's turn",
+  );
+  audio.mode("chat");
+  assert.equal(node.disconnected, true);
+  assert.equal(audio.talking, true);
+  assert.equal(mic.enabled, true);
+  audio.mode("turn", 0, 2000, true);
+  assert.equal(audio.match, 2);
+  audio.ctx.currentTime = audio.start + 22.55;
+  audio.play(1, packet(1, 1));
+  assert.equal(playback.length, 2, "no sound from a previous battle");
+});
+
+test("Continuous judge listens with the same clock, no microphone and per-MC mute", async (t) => {
+  const { audio, playback, sent } = await session(t, 2);
+  audio.setPeerMuted(0, true);
+  audio.mode("turn", 0, 2000, true);
+  const node = audio.sequence;
+  assert.equal(node.messages[0].role, 2);
+  assert.equal(node.messages[0].silentPeers, 1);
+  assert.equal(audio.hasMic, false);
+  audio.ctx.currentTime = audio.start + 2.31;
+  audio.play(0, packet(1, 0));
+  assert.equal(playback.length, 0);
+  assert.equal(audio.heard[0], 0);
+  audio.setPeerMuted(0, false);
+  audio.play(0, packet(1, 0));
+  assert.equal(playback.length, 1);
+  assert.equal(playback[0].startTime, audio.start + 2.5);
+  assert.equal(audio.heard[0], 1);
+  audio.play(1, packet(1, 0));
+  audio.play(0, packet(1, 1));
+  assert.equal(playback.length, 1);
+  node.emit({ turn: 0, pcm });
+  assert.equal(sent.length, 0);
+  node.emit("done");
+  audio.mode("silent");
+  assert.equal(node.disconnected, true);
 });

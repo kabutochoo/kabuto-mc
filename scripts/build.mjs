@@ -32,7 +32,9 @@ const {
   define: { SUPPORT_EMAIL: JSON.stringify(contact) },
 });
 const code =
-  "const HTML=" +
+  "const FALLBACK_WAV=" +
+  JSON.stringify(readFileSync("assets/hatenko.wav").toString("base64")) +
+  ", HTML=" +
   JSON.stringify(html) +
   ", WORKLET=" +
   JSON.stringify(text("public/booth.js")) +

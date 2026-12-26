@@ -50,9 +50,10 @@ export class BattleAudio {
     this.id = -1;
     this.state = "silent";
     this.index = -1;
+    this.flow = false;
     this.match = 0;
     this.beat = builtin;
-    this.config = { config: true, bpm: builtin.bpm };
+    this.config = null;
     this.start = null;
     this.next = 0;
     this.closed = false;
@@ -105,7 +106,7 @@ export class BattleAudio {
       : Math.max(
           0,
           Math.min(
-            (36 * 60) / this.beat.bpm,
+            ((this.flow ? 132 : 36) * 60) / this.beat.bpm,
             this.ctx.currentTime - this.start,
           ),
         );
@@ -138,15 +139,14 @@ export class BattleAudio {
     const beat = checkTrack(track);
     if (beat.id === this.beat.id && beat.bpm === this.beat.bpm) {
       if (this.loading) return this.loading;
-      if (this.config || this.id === 2) return;
+      if (this.config) return;
     }
     if (this.state === "turn")
       throw new Error("試合中はビートを変更できません。");
     this.fetchBeat?.abort();
     this.beat = beat;
     this.config = null;
-    // Judges hear the mixed stream and only need the tempo for the clock.
-    if (this.id === 2) return;
+    // Judges also play the local beat in continuous rooms.
     const request = (this.fetchBeat = new AbortController());
     this.loading = loadBeat(this.ctx, beat, request.signal)
       .then((config) => {
@@ -199,7 +199,6 @@ export class BattleAudio {
           if (this.talking) this.send(1 - this.id, data);
         };
       }
-      this.booth = this.processor("booth");
       this.track = track;
       this.update();
     } catch (error) {
@@ -219,7 +218,7 @@ export class BattleAudio {
     });
     node.onprocessorerror = () =>
       this.fail("音声処理が停止しました。再度お試しください。");
-    this.input.connect(node);
+    this.input?.connect(node);
     node.connect(this.output);
     if (name === "booth" && this.config) node.port.postMessage(this.config);
     return node;
@@ -231,7 +230,7 @@ export class BattleAudio {
     node.port.onmessage = null;
     node.port.close();
     node.onprocessorerror = null;
-    this.input.disconnect(node);
+    this.input?.disconnect(node);
     node.disconnect();
     this[name] = null;
   }
@@ -252,7 +251,12 @@ export class BattleAudio {
       // Stop both the current packet and any already queued for this MC.
       this.stopPlayback(id);
     } else this.mutedPeers.delete(id);
+    this.sequence?.port.postMessage({ silentPeers: this.silentPeers });
     this.update();
+  }
+
+  get silentPeers() {
+    return Number(this.isPeerMuted(0)) + 2 * Number(this.isPeerMuted(1));
   }
 
   setVolume(volume) {
@@ -265,12 +269,11 @@ export class BattleAudio {
     if (this.closed) return;
     if (this.output) this.output.gain.value = document.hidden ? 0 : this.volume;
     const talking = this.talking;
-    // Booth gates the voice until beat five. Keep the input live during its
-    // count-in so iOS can warm up the microphone before the first bar.
+    // The worklet gates each sample, including the brief hardware warm-up.
     if (this.hasMic) {
       this.track.enabled =
         talking ||
-        (this.mine &&
+        ((this.flow ? this.inputActive : this.mine) &&
           this.start != null &&
           !this.finished &&
           this.connected &&
@@ -396,11 +399,20 @@ export class BattleAudio {
         return this.fail(link.opened ? NETWORK_ERROR : CONNECT_ERROR);
       }
     }
+    if (
+      this.flow &&
+      !this.finished &&
+      this.sequence &&
+      Math.abs(
+        now - this.wallStart - (this.ctx.currentTime - this.start) * 1000,
+      ) > 700
+    )
+      return this.fail("再生の同期が外れました。もう一度お試しください。");
     if (this.state === "turn" && !this.finished && now - this.lastAudio > 5000)
       this.fail(NETWORK_ERROR);
   }
 
-  mode(state, index = -1, delayMs = 0) {
+  mode(state, index = -1, delayMs = 0, flow = false) {
     // Chat is strictly opt-in for the two MCs in an invitation room.
     if (state === "chat" && (!this.allowChat || this.id === 2))
       state = "silent";
@@ -409,6 +421,9 @@ export class BattleAudio {
     clearTimeout(this.timer);
     this.stopPlayback();
     if (this.mine && !this.finished) this.dispose("booth");
+    this.dispose("sequence");
+    this.flow = state === "turn" && flow;
+    this.inputActive = false;
     this.state = state;
     this.index = index;
     this.start = null;
@@ -418,6 +433,7 @@ export class BattleAudio {
         this.match = (this.match + 1) & 0x7fff;
         this.heard.fill(0);
       }
+      if (this.flow) return this.scheduleBattle(delayMs);
       const delay = Math.max(0, delayMs);
       this.lastAudio = performance.now() + delay;
       if (this.mine) {
@@ -427,6 +443,53 @@ export class BattleAudio {
       }
     }
     this.update();
+  }
+
+  scheduleBattle(delayMs) {
+    if (this.id !== 2 && !this.hasMic) return this.fail(MICROPHONE_ERROR);
+    // Give the judge a small playout buffer so the first syllable can arrive
+    // before the local beat starts. MCs always start on the same downbeat.
+    const delay = delayMs + (this.id === 2 ? 240 : 0);
+    this.wallStart = performance.now() + delay;
+    this.start = this.ctx.currentTime + delay / 1000;
+    this.lastAudio = this.wallStart + 240000 / this.beat.bpm;
+    this.nextVoice = [0, 0, 0, 0];
+    this.update();
+    const begin = () => {
+      if (!this.flow || this.closed) return;
+      if (!this.config) return this.fail("ビートを読み込めませんでした。");
+      const node = (this.sequence = this.processor("sequence"));
+      node.port.onmessage = ({ data }) => {
+        if (this.closed || node !== this.sequence || this.finished) return;
+        if (data === "done") {
+          this.inputActive = false;
+          this.finished = true;
+        } else if (data.pcm) {
+          if (data.turn !== this.index || !this.mine || !this.connected) return;
+          if (this.muted) data.pcm.fill(0);
+          if (this.send(1 - this.id, data.pcm))
+            this.lastAudio = performance.now();
+          if (this.links.has(2)) this.send(2, data.pcm);
+          return;
+        } else if (data.warm != null) {
+          this.inputActive = this.id === data.warm % 2;
+        } else {
+          this.index = data.turn;
+          this.inputActive = this.mine;
+        }
+        this.update();
+      };
+      node.port.postMessage({
+        ...this.config,
+        role: this.id,
+        start: this.start,
+        turns: 4,
+        silentPeers: this.silentPeers,
+      });
+    };
+    // A judge can enter just as the second MC taps Ready.
+    if (this.loading) this.loading.then(begin, () => {});
+    else begin();
   }
 
   perform() {
@@ -457,6 +520,12 @@ export class BattleAudio {
     } else if (!this.mine || this.start == null || this.finished) return false;
     const { pipe } = this.links.get(to);
     if (pipe.bufferedAmount > PACKET_BYTES * 8) return false;
+    if (this.flow) {
+      const time = (performance.now() - this.wallStart) / 1000;
+      const start = ((4 + this.index * 32) * 60) / this.beat.bpm;
+      if (time < start - 0.05 || time > start + 1920 / this.beat.bpm + 0.2)
+        return false;
+    }
     const frame = new Int16Array(SAMPLES + 2);
     frame[0] = this.match;
     frame[1] = this.index + 1;
@@ -479,7 +548,9 @@ export class BattleAudio {
     )
       return;
     const frame = new Int16Array(data);
-    if (frame[0] !== this.match || frame[1] !== this.index + 1) return;
+    if (frame[0] !== this.match) return;
+    if (this.flow) return this.playVoice(from, frame);
+    if (frame[1] !== this.index + 1) return;
     if (this.state === "chat") {
       if (!this.allowChat || this.id === 2 || from !== 1 - this.id) return;
     } else if (this.state !== "turn" || from !== this.index % 2) return;
@@ -509,6 +580,11 @@ export class BattleAudio {
       if (audible) this.lastAudio = performance.now();
       this.heard[this.index]++;
     }
+    this.enqueue(buffer, from, this.next);
+    this.next += buffer.duration;
+  }
+
+  enqueue(buffer, from, start) {
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(this.output);
@@ -517,8 +593,30 @@ export class BattleAudio {
       this.sources.delete(source);
       source.disconnect();
     };
-    source.start(this.next);
-    this.next += buffer.duration;
+    source.start(start);
+  }
+
+  playVoice(from, frame) {
+    const turn = frame[1] - 1;
+    if (turn < 0 || turn > 3 || from !== turn % 2 || from === this.id) return;
+    const now = this.ctx.currentTime;
+    const at = this.start + ((4 + turn * 32) * 60) / this.beat.bpm;
+    const end = at + 1920 / this.beat.bpm;
+    // Allow the tail of the previous MC's already captured voice to arrive.
+    // Do not let late audio shift the beat or delay the next MC.
+    if (now < at - (this.id === 2 ? 0.32 : 0.08) || now > end + 0.32) return;
+    this.lastAudio = performance.now();
+    if (this.isPeerMuted(from)) return;
+    const when = Math.max(at, this.nextVoice[turn] || 0, now + 0.006);
+    if (when > now + 0.36 || when > end + 0.32) return;
+    const first = !this.nextVoice[turn] || this.nextVoice[turn] < now;
+    const start = first ? Math.max(when, now + 0.035) : when;
+    this.nextVoice[turn] = start + SAMPLES / RATE;
+    this.heard[turn]++;
+    const buffer = this.ctx.createBuffer(1, SAMPLES, RATE);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < SAMPLES; i++) samples[i] = frame[i + 2] / 32768;
+    this.enqueue(buffer, from, start);
   }
 
   stopPlayback(from) {
@@ -555,6 +653,7 @@ export class BattleAudio {
     });
     this.dispose("talk");
     this.dispose("booth");
+    this.dispose("sequence");
     this.input?.disconnect();
     this.output?.disconnect();
     if (this.ctx) {

@@ -1,3 +1,4 @@
+import { tracks } from "./beats.js";
 import { vinyl, album } from "./art.mjs";
 function mountLobby({
   cover,
@@ -51,10 +52,21 @@ function mountLobby({
   row(judge, "judge", "審査員として参加", "2人のラップを聴いて投票");
   row(solo, "mic", "ひとりで練習", "マイクなしで8小節");
   row(local, "local", "1台で対戦", "2人で交互にラップ");
-  check.innerHTML = `<span class="lb-art">${album}</span><span>MIDNIGHT<small>96 BPM · ビートを試聴</small></span>`;
+  check.innerHTML = `<span class="lb-art">${album}</span><span class="lb-song"><b>ビート一覧</b><small>読み込み中…</small></span>`;
   ui("music").prepend(check);
   const button = ui("play"),
     meter = cover.querySelector("progress");
+  let song;
+  button.disabled = true;
+  function selectTrack(next) {
+    if (!meter.hidden) return;
+    song = next;
+    ui("song b").textContent = song?.title ?? "ビート一覧";
+    ui("song small").textContent = song
+      ? song.bpm + " BPM · ビートを試聴"
+      : "タップして再読み込み";
+    button.disabled = !song;
+  }
   function draw(p) {
     button.classList.toggle("on", p !== null);
     button.setAttribute(
@@ -64,7 +76,7 @@ function mountLobby({
     meter.hidden = p === null;
     meter.value = p ?? 0;
   }
-  button.onclick = () => preview(draw);
+  button.onclick = () => preview(draw, song);
   ui("profile").onclick = openProfile;
   ui("settings").onclick = openSettings;
   ui("help").onclick = openHelp;
@@ -104,12 +116,17 @@ function mountLobby({
     request = controller;
     const timeout = setTimeout(() => controller.abort(), 7000);
     try {
-      const response = await fetch("/health", {
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      const status = response.ok ? await response.json() : null;
-      if (controller === request) connection(status);
+      const opts = { cache: "no-store", signal: controller.signal };
+      const [status, songs] = await Promise.all([
+        fetch("/health", opts)
+          .then((res) => (res.ok ? res.json() : null))
+          .catch(() => null),
+        tracks(controller.signal).catch(() => []),
+      ]);
+      if (controller === request) {
+        connection(status);
+        selectTrack(songs[0]);
+      }
     } catch {
       if (controller === request) connection(null);
     } finally {

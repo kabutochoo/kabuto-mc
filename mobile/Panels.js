@@ -7,7 +7,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { cleanName, labels, pulse, statsOf } from "../record.mjs";
+import { cleanName, labels, statsOf } from "../record.mjs";
+import { builtin } from "../fallback.mjs";
 import { Screen, Tap, Icon, Button, s, black, cream, gold, grey } from "./ui";
 
 const titles = {
@@ -232,7 +233,7 @@ function Help() {
         />
         <Row
           title="8小節ずつ交代"
-          detail="4拍の合図でスタート。先攻と後攻が交互に2本ずつラップします。"
+          detail="最初だけ4拍の合図が鳴ります。ビートは止まらず、先攻と後攻が交互に2本ずつラップします。"
         />
         <Row
           title="審査と結果"
@@ -298,9 +299,8 @@ function Invite({ join }) {
   );
 }
 
-function Beats({ preview, playing, progress, practice }) {
-  const position = Math.min(1, Math.max(0, progress || 0));
-  const { count, bar, beat } = pulse(position * 22.5);
+function Beats({ preview, playing, position, practice }) {
+  const { count, bar, beat, progress } = position;
   const label = count ? "カウント " + count : `${bar} / 8 小節　${beat} 拍目`;
   return (
     <>
@@ -308,15 +308,19 @@ function Beats({ preview, playing, progress, practice }) {
         <Tap
           onPress={() => preview()}
           style={styles.track}
-          label={playing ? "試聴を停止" : "MIDNIGHTを試聴、96 BPM"}
+          label={
+            playing
+              ? "試聴を停止"
+              : builtin.title + "を試聴、" + builtin.bpm + " BPM"
+          }
         >
           <View style={styles.row}>
             <View style={styles.play}>
               <Icon name={playing ? "stop" : "play"} size={18} color={black} />
             </View>
             <View style={styles.textBlock}>
-              <Text style={styles.title}>MIDNIGHT</Text>
-              <Text style={styles.hint}>96 BPM</Text>
+              <Text style={styles.title}>{builtin.title}</Text>
+              <Text style={styles.hint}>{builtin.bpm} BPM</Text>
             </View>
             <Text style={styles.action}>{playing ? "停止" : "試聴"}</Text>
           </View>
@@ -324,7 +328,7 @@ function Beats({ preview, playing, progress, practice }) {
             <View
               style={[
                 styles.progress,
-                { width: (playing ? position * 100 : 0) + "%" },
+                { width: (playing ? progress * 100 : 0) + "%" },
               ]}
             />
           </View>
@@ -358,7 +362,7 @@ export default function Panels({
   link,
   preview,
   playing,
-  progress,
+  position,
   practice,
 }) {
   const Content = panels[page];
@@ -373,7 +377,7 @@ export default function Panels({
           link,
           preview,
           playing,
-          progress,
+          position,
           practice,
         }}
       />

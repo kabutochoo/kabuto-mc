@@ -82,3 +82,19 @@ export function pulse(seconds, bpm = 96) {
     beat: (n % 4) + 1,
   };
 }
+
+// There is just one bar of count-in on the timeline, even in a four-turn battle.
+export function battlePosition(seconds, bpm = 96, turns = 4) {
+  const beats = Math.min(4 + 32 * turns, Math.max(0, (seconds * bpm) / 60));
+  // Treat floating-point noise at an exact downbeat as part of the new bar.
+  const n = Math.min(4 + 32 * turns - 1, Math.floor(beats + 1e-9));
+  const turn = Math.max(0, Math.floor((n - 4) / 32));
+  const offset = turn ? 4 + turn * 32 : 0;
+  return {
+    turn,
+    count: Math.max(0, 4 - n),
+    bar: n < 4 ? 0 : 1 + Math.floor(((n - 4) % 32) / 4),
+    beat: (n % 4) + 1,
+    progress: Math.max(0, (beats - offset) / (turn ? 32 : 36)),
+  };
+}

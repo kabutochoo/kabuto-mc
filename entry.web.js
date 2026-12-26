@@ -22,7 +22,7 @@ import {
   withRecord,
   statsOf,
   invitation,
-  pulse,
+  battlePosition,
 } from "./record.mjs";
 import { BoothPlayer } from "./player";
 
@@ -91,7 +91,7 @@ $("root").innerHTML = `
  </div>
  </section>
  <div id="actions">
- <div id="track" hidden><div><strong>MIDNIGHT</strong><small>96 BPM　·　8小節 × 2本</small></div><button id="audition" hidden>試聴</button></div>
+ <div id="track" hidden><div><strong></strong><small></small></div><button id="audition" hidden>試聴</button></div>
  <div id="listen" hidden><button id="peer0" hidden></button><button id="peer1" hidden></button></div>
  <div id="voice" hidden><span id="micStatus"></span><button id="mute">ミュート</button></div>
  <button class="primary" id="mic" hidden>マイクを許可して通話</button>
@@ -114,12 +114,9 @@ ${conductNotice}
 <button data-reason="abuse">脅迫・差別・嫌がらせ</button><button data-reason="sexual">性的な発言</button><button data-reason="other">その他の違反</button><button data-reason="block">ブロックのみ</button><button data-close>戻る</button></dialog>`;
 const player = new BoothPlayer({ record, volume: () => profile.volume / 100 });
 function practice(n) {
-  const list = tracks().then((songs) => {
-    const published = songs.filter((song) => song.id !== builtin.id);
-    return published.length
-      ? published[Math.floor(Math.random() * published.length)]
-      : builtin;
-  });
+  const list = tracks().then(
+    (songs) => songs[Math.floor(Math.random() * songs.length)],
+  );
   player.practice(n, list);
 }
 function panel(page) {
@@ -149,7 +146,7 @@ lobby = mountLobby({
   practice,
   profile,
   stats: statsOf(profile),
-  preview: (cb) => player.preview(cb),
+  preview: (cb, song) => player.preview(cb, song),
 });
 $("find").onclick = () => rules("find");
 $("judge").onclick = () => rules("judge");
@@ -189,7 +186,7 @@ function openRules(kind) {
     "policy",
     judge
       ? "試合中のラップだけを聴き、終了後45秒以内に投票します。マイクは使わず、あなたの声は送信しません。"
-      : `4拍の合図で8小節ずつ2本。送信する権利のあるラップを、自分の番だけ${audience}へリアルタイムで送ることに同意します。` +
+      : `最初の4拍に続けて、8小節ずつ交互に2本。送信する権利のあるラップを、自分の番だけ${audience}へリアルタイムで送ることに同意します。` +
           (privateChat()
             ? "マイク許可後は試合の前後も相手とだけ通話します。"
             : "試合前後の通話はありません。"),
@@ -475,6 +472,9 @@ function refreshMic() {
   show("mute", audio.hasMic);
   set("mute", audio.muted ? "ミュート解除" : "ミュート");
   $("mute").setAttribute("aria-pressed", String(audio.muted));
+  const counting = audio.elapsed < 240 / track.bpm;
+  const performing =
+    phase === "turn" && role === turn % 2 && !counting && !audio.finished;
   let msg = requesting
     ? "マイクを確認中…"
     : !audio.hasMic
@@ -489,19 +489,18 @@ function refreshMic() {
               : audio.talking
                 ? "2人で通話中"
                 : "通話を準備中…"
-            : turn % 2 === role
-              ? audio.elapsed < 240 / track.bpm
-                ? "4拍後にマイクON"
-                : "マイクON"
-              : "マイクOFF";
+            : performing
+              ? "マイクON"
+              : counting && role === turn % 2 && phase === "turn"
+                ? "合図のあとマイクON"
+                : "マイクOFF";
   set("micStatus", msg);
   $("voice").classList.toggle(
     "sending",
     !audio.muted &&
-      (audio.talking ||
-        (phase === "turn" &&
-          turn % 2 === role &&
-          audio.elapsed >= 240 / track.bpm)),
+      !document.hidden &&
+      audio.connected &&
+      (audio.talking || performing),
   );
   $("ready").disabled = ready || !loaded || !audio.hasMic || !audio.connected;
   set(
@@ -670,29 +669,21 @@ function onEvent(m) {
     );
     set("ready", "準備完了");
   } else if (phase === "turn") {
-    turn = m.index;
     ready = false;
-    set(
-      "status",
-      judge
-        ? turn % 2
-          ? "後攻　MC 02"
-          : "先攻　MC 01"
-        : role === turn % 2
-          ? "あなたの番"
-          : "相手の番",
-    );
-    set("hint", "ROUND " + (1 + Math.floor(turn / 2)) + " / 2");
+    const delay = m.at - Date.now() - connection.offset;
     audio.mode(
       "turn",
-      turn,
-      Math.max(200, Math.min(2200, m.at - Date.now() - connection.offset)),
+      m.index,
+      m.flow === 1 ? delay : Math.max(200, Math.min(2200, delay)),
+      m.flow === 1,
     );
+    renderTurn(m.index);
     tick();
   } else if (phase === "vote") {
+    const minHeard = Math.floor((audio.flow ? 19200 : 21600) / track.bpm);
     audio.mode("silent");
     set("status", judge ? "勝者を選んでください" : "審査員が判定中…");
-    const ok = audio.heard.every((n) => n >= Math.floor(21600 / track.bpm));
+    const ok = audio.heard.every((n) => n >= minHeard);
     show("vote", judge && ok);
     set(
       "hint",
@@ -731,9 +722,39 @@ function onEvent(m) {
   }
   refreshMic();
 }
+function renderTurn(index) {
+  turn = index;
+  for (let i = 0; i < 2; i++) {
+    $("mc" + i).classList.toggle("active", turn % 2 === i);
+  }
+  set(
+    "status",
+    judge
+      ? turn % 2
+        ? "後攻　MC 02"
+        : "先攻　MC 01"
+      : role === turn % 2
+        ? "あなたの番"
+        : "相手の番",
+  );
+  set("hint", "ROUND " + (1 + Math.floor(turn / 2)) + " / 2");
+}
 function tick() {
-  if (phase !== "turn" || !audio) return;
-  const { count, bar, beat } = pulse(audio.elapsed || 0, track.bpm);
+  if (phase !== "turn" || !audio || closed || reporting) return;
+  if (audio.flow && (audio.ctx.currentTime < audio.start || audio.finished)) {
+    set("bar", "–");
+    set("label", audio.finished ? "終了" : "まもなく開始");
+    for (const el of $("segments").children) el.classList.remove("on");
+    refreshMic();
+    return;
+  }
+  const {
+    turn: index,
+    count,
+    bar,
+    beat,
+  } = battlePosition(audio.elapsed, track.bpm, audio.flow ? 4 : 1);
+  if (audio.flow && turn !== index) renderTurn(index);
   set("bar", count || bar);
   set("label", count ? "COUNT IN" : "小節 / 8　·　" + beat + "拍目");
   [...$("segments").children].forEach((el, i) =>

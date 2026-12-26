@@ -1,7 +1,9 @@
 // The service runs directly against a fresh in-memory database with no network.
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { builtin } from "../fallback.mjs";
 import worker from "../worker/service.mjs";
 import { createWorkerEnv } from "./worker-harness.mjs";
 
@@ -35,7 +37,7 @@ function setup(t) {
     assert.equal(res.status, 200);
     return res.json();
   }
-  function player(key = token(), consent = "v2-adult") {
+  function player(key = token(), consent = "v2-adult", flow) {
     const sid = token();
     let seq = 0;
     let ack = 0;
@@ -45,7 +47,7 @@ function setup(t) {
         ++seq,
         cmds,
         ack,
-        seq === 1 ? { consent } : {},
+        seq === 1 ? { consent, flow } : {},
       );
       if (reply.events?.length) ack = reply.events.at(-1)[0];
       return reply;
@@ -82,15 +84,15 @@ function setup(t) {
   return { env, health, post, player, read, elapse, linger, checkReport };
 }
 
-async function lobby(t) {
+async function lobby(t, flows = []) {
   const context = setup(t);
   const { health, player, read, elapse } = context;
   await health(0, 0);
-  const judge = player();
+  const judge = player(token(), undefined, flows[2]);
   assert.equal(await judge.send("judge " + judge.key), "waiting");
   assert.equal(await judge.send("report block 0"), "failed");
   await health(1, 0);
-  const mc = [player(), player()];
+  const mc = [0, 1].map((i) => player(token(), undefined, flows[i]));
   await mc[0].send("find " + mc[0].key);
   await health(2, 0);
   await mc[1].send("find " + mc[1].key);
@@ -103,7 +105,7 @@ async function lobby(t) {
     await health(3, 1);
   }
   async function advance(i) {
-    elapse(22500);
+    elapse(Math.ceil((36 * 60000) / room.track.bpm));
     for (const p of [...mc, judge]) await p.send();
     assert.equal(await mc[i % 2].send("done"), i === 3 ? "vote" : "turn");
   }
@@ -114,6 +116,137 @@ async function lobby(t) {
     start,
     advance,
   };
+}
+
+test("MatchLink advertises continuous audio at admission and favors recent low-latency clock samples", async (t) => {
+  // The web module is ES syntax in a CommonJS project.
+  const code = readFileSync(new URL("../worker/link.js", import.meta.url));
+  const { MatchLink } = await import(
+    "data:text/javascript;base64," + code.toString("base64")
+  );
+  const link = new MatchLink("v2-adult");
+  link.onopen = () => {};
+  const bodies = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    bodies.push(JSON.parse(init.body));
+    return Response.json({});
+  });
+  await link.request({ seq: 1 });
+  await link.request({ seq: 2 });
+  assert.equal(bodies[0].flow, 1);
+  assert.equal(bodies[1].flow, undefined);
+  link.syncClock(0, 20, 110);
+  link.syncClock(1000, 1800, 1100);
+  assert.equal(link.offset, 100);
+  for (let i = 0; i < 7; i++) link.syncClock(2000, 2030, 2118);
+  assert.equal(link.offset, 103);
+});
+
+test("A single start schedules four uninterrupted turns, then voting and a fresh rematch", async (t) => {
+  const { mc, judge, read, elapse, health } = await lobby(t, [1, 1, 1]);
+  const room = async () => Object.values((await read()).rooms)[0];
+  const begin = async () => {
+    await mc[0].request("ready");
+    const at = Date.now() + 2000;
+    for (const p of [mc[1], mc[0], judge]) {
+      const reply = p === mc[1] ? await p.request("ready") : await p.request();
+      const turns = reply.events
+        .map(([, data]) => JSON.parse(data))
+        .filter((e) => e.type === "turn");
+      assert.deepEqual(turns, [
+        {
+          type: "turn",
+          id: p === judge ? 2 : mc.indexOf(p),
+          judged: true,
+          flow: 1,
+          index: 0,
+          at,
+        },
+      ]);
+    }
+    return at;
+  };
+  const at = await begin();
+  assert.deepEqual((await room()).track, builtin);
+  // Round the full boundary once, never the individual turns. At 156 BPM
+  // each successive turn is a fraction of a millisecond off the clock.
+  const boundary = (turns) =>
+    at + Math.ceil(((4 + 32 * turns) * 60000) / builtin.bpm);
+  for (let i = 0; i < 4; i++) {
+    elapse(boundary(i + 1) - Date.now() - 1);
+    for (const p of mc) assert.equal(await p.send("done"), null);
+    assert.equal(await judge.send("vote 0"), null);
+    assert.equal((await room()).index, i);
+    elapse(1);
+    assert.equal(await mc[0].send(), null);
+    assert.equal((await room()).index, Math.min(i + 1, 3));
+  }
+  assert.equal(Date.now(), boundary(4));
+  elapse(599);
+  assert.equal(await judge.send("vote 0"), null);
+  await health(3, 1);
+  elapse(1);
+  await health(3, 0);
+  assert.equal(await judge.send(), "vote");
+  for (const p of mc) assert.equal(await p.send(), "vote");
+  assert.equal(await judge.send("vote 1"), "over");
+  assert.equal((await room()).flowAt, undefined);
+  assert.equal(await begin(), boundary(4) + 600 + 2000);
+  await mc[1].request("forfeit");
+  assert.equal((await mc[0].request()).code, 4100);
+  assert.equal((await judge.request()).code, 4102);
+  await health(0, 0);
+});
+
+test("A judge's block during a continuous turn follows the active MC; the two MCs finish uninterrupted", async (t) => {
+  const { mc, judge, start, elapse, linger, checkReport, health } = await lobby(
+    t,
+    [1, 1, 1],
+  );
+  await start();
+  const downbeat = Date.now() + 2000;
+  elapse(2000 + Math.ceil((36 * 60000) / builtin.bpm));
+  assert.equal(await judge.send("report block"), "blocked");
+  await checkReport(judge, mc[1], "block");
+  for (const p of mc) assert.equal(await p.send(), "judgeLeft");
+  const end = downbeat + Math.ceil((132 * 60000) / builtin.bpm);
+  while (Date.now() + 10000 <= end) await linger(mc, 10);
+  elapse(end - Date.now());
+  await health(2, 1);
+  elapse(600);
+  for (const p of mc) assert.equal(await p.send(), "over");
+  await health(2, 0);
+  assert.equal(await mc[0].send("report abuse"), "blocked");
+  await health(0, 0);
+});
+
+for (const flows of [
+  [1, 1, undefined],
+  [1, undefined, 1],
+  [1, "1", 1],
+]) {
+  test(
+    "Mixed clients keep per-turn synchronization: " + JSON.stringify(flows),
+    async (t) => {
+      const { mc, judge, elapse } = await lobby(t, flows);
+      await mc[0].send("ready");
+      await mc[1].send("ready");
+      const turns = async () => {
+        const { events } = await judge.request();
+        return JSON.parse(events.at(-1)[1]);
+      };
+      for (let i = 0; i < 4; i++) {
+        const event = await turns();
+        assert.equal(event.type, "turn");
+        assert.equal(event.index, i);
+        assert.equal(event.flow, undefined);
+        elapse(Math.ceil((36 * 60000) / builtin.bpm));
+        await mc[i % 2].send("done");
+        await mc[1 - (i % 2)].send();
+      }
+      assert.equal((await turns()).type, "vote");
+    },
+  );
 }
 
 for (const phase of ["lobby", "turn", "vote", "over"]) {
@@ -263,7 +396,6 @@ test("Cancelling before registration prevents a delayed request from re-queuing 
   await health(1, 0);
 });
 
-const builtin = { id: "midnight", title: "MIDNIGHT", bpm: 96 };
 const metadata = (bpm = 120) => ({
   id: randomUUID(),
   title: "夜の交差点",
@@ -331,6 +463,7 @@ test("Publishing and reports require a configured administrator password", async
 test("Reject invalid metadata, unsupported containers and oversized bodies", async (t) => {
   const { upload, toggle, tracks } = publishing(t);
   for (const item of [
+    { id: builtin.id },
     { id: "not-a-uuid" },
     { id: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF" },
     { title: " " },
@@ -354,6 +487,37 @@ test("Reject invalid metadata, unsupported containers and oversized bodies", asy
   assert.deepEqual(await tracks(), [builtin]);
 });
 
+test("The bundled fallback has a reserved ID and only appears when no uploads are published", async (t) => {
+  // The production Worker obtains FALLBACK_WAV from the build's preamble.
+  // This standalone harness needs no build artifact or private beat file.
+  const stub = Buffer.concat([wav, Buffer.from([0x00, 0xff, 0x80, 0x7f])]);
+  globalThis.FALLBACK_WAV = stub.toString("base64");
+  t.after(() => delete globalThis.FALLBACK_WAV);
+  const { tracks, file, admin, upload, toggle } = publishing(t);
+  assert.equal(builtin.title, "kabuto808-破天荒");
+  assert.equal(builtin.bpm, 156);
+  assert.deepEqual(await tracks(), [builtin]);
+  assert.deepEqual(await (await admin("list")).json(), []);
+  const response = await file(builtin.id);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "audio/wav");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), stub);
+  assert.equal((await toggle(builtin.id, false)).status, 404);
+  const song = metadata(96);
+  await upload(song);
+  assert.deepEqual(await tracks(), [song]);
+  // Rooms started before the upload still play the original fallback.
+  assert.deepEqual(
+    Buffer.from(await (await file(builtin.id)).arrayBuffer()),
+    stub,
+  );
+  await toggle(song.id, false);
+  assert.deepEqual(await tracks(), [builtin]);
+  await toggle(song.id, true);
+  assert.deepEqual(await tracks(), [song]);
+});
+
 test("R2 serves WAV, MP3 and M4A bytes with their detected types through the common URL", async (t) => {
   const { upload, admin, tracks, file } = publishing(t);
   const entries = [];
@@ -374,7 +538,7 @@ test("R2 serves WAV, MP3 and M4A bytes with their detected types through the com
     assert.equal(response.headers.get("x-content-type-options"), "nosniff");
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
   }
-  assert.deepEqual(await tracks(), [builtin, ...entries]);
+  assert.deepEqual(await tracks(), entries);
   assert.deepEqual(
     await (await admin("list")).json(),
     entries.map((meta) => ({ ...meta, enabled: true })),
@@ -395,6 +559,39 @@ test("A 16 MiB WAV is accepted and track IDs cannot be overwritten concurrently"
     responses[0].ok ? wav : mp3,
   );
 });
+
+for (const bpm of [60, 96, 127, 200]) {
+  test(
+    "Continuous private battle follows the uploaded tempo at " + bpm + " BPM",
+    async (t) => {
+      const { player, elapse, read, upload, health } = publishing(t);
+      const song = metadata(bpm);
+      await upload(song);
+      const key = token();
+      const host = player(token(), "v2-minor-guardian", 1);
+      const guest = player(token(), "v2-minor-guardian", 1);
+      await host.send("create " + key + " " + host.key);
+      await guest.send("join " + key + " " + guest.key);
+      await host.send("ready");
+      await guest.send("ready");
+      const { events } = await host.request();
+      const start = JSON.parse(events.at(-1)[1]);
+      assert.equal(start.flow, 1);
+      const end = start.at + Math.ceil((132 * 60000) / bpm) + 600;
+      while (Date.now() < end - 1) {
+        elapse(Math.min(end - 1 - Date.now(), 10000));
+        for (const p of [host, guest]) assert.equal(await p.send(), null);
+        const room = (await read()).rooms[key];
+        assert.deepEqual(room.track, song);
+        assert.equal(room.flowAt, start.at);
+        await health(2, 1);
+      }
+      elapse(1);
+      for (const p of [host, guest]) assert.equal(await p.send(), "over");
+      await health(2, 0);
+    },
+  );
+}
 
 test("A private room retains its track across moderation and rematches; new rooms exclude it", async (t) => {
   const { upload, toggle, admin, tracks, file, player, read, elapse } =
@@ -430,7 +627,7 @@ test("A private room retains its track across moderation and rematches; new room
   await a.request("bye");
   assert.equal((await file(meta.id)).status, 404);
   await toggle(meta.id, true);
-  assert.deepEqual(await tracks(), [builtin, meta]);
+  assert.deepEqual(await tracks(), [meta]);
 });
 
 test("Online matches select only published uploads and respect the slower track clock", async (t) => {

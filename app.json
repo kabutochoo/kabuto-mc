@@ -10,7 +10,7 @@
     },
     "ios": {
       "bundleIdentifier": "com.kabuto-tadou.gokusenmc",
-      "buildNumber": "3",
+      "buildNumber": "4",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "対戦で自分の8小節のラップを相手と審査員に届けます。18歳以上同士の招待対戦では試合前後の通話にも使います。",
         "CFBundleDevelopmentRegion": "ja",

@@ -1,4 +1,4 @@
-// TEST_LIBRARY=1 node tests/integration.mjs
+// Spawn tests/worker-harness.mjs with { env }, then await seed(origin).
 // Only the spawned loopback Worker has this one-use test credential.
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -9,13 +9,11 @@ export const env = {
   WORKER_ENTRY: "./dist/index.mjs",
   BEAT_KEY_SHA256: createHash("sha256").update(key).digest("hex"),
 };
-const track = { id: randomUUID(), title: "RTC TEST 300 Hz", bpm: 120 };
-export const turnPackets = (36 * 60 * 20) / track.bpm;
 
-function testWave() {
+function testWave(bpm) {
   // Mono 16-bit PCM. Only a steady test tone, no count-in.
   const rate = 24000;
-  const frames = (rate * 32 * 60) / track.bpm;
+  const frames = Math.round((rate * 32 * 60) / bpm);
   const wave = Buffer.alloc(44 + frames * 2);
   wave.write("RIFF");
   wave.writeUInt32LE(wave.length - 8, 4);
@@ -37,17 +35,19 @@ function testWave() {
   return wave;
 }
 
-export async function seed(origin) {
+export async function seed(origin, bpm = 120, password = key) {
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.ok(Number.isInteger(bpm) && bpm >= 60 && bpm <= 200);
+  const track = { id: randomUUID(), title: "RTC TEST 300 Hz", bpm };
   const response = await fetch(origin + "/publish?action=upload", {
     method: "POST",
     redirect: "error",
     headers: {
-      authorization: "Bearer " + key,
+      authorization: "Bearer " + password,
       "x-track": encodeURIComponent(JSON.stringify(track)),
       "content-type": "audio/wav",
     },
-    body: testWave(),
+    body: testWave(bpm),
   });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { ok: true });
@@ -56,16 +56,19 @@ export async function seed(origin) {
     (await listing.json()).find((song) => song.id === track.id),
     track,
   );
-  console.log("Local-only test track registered: 120 BPM, 16 seconds, 300 Hz");
+  console.log(`Local-only test track registered: ${bpm} BPM, 8 bars, 300 Hz`);
+  return track;
 }
 
 // Match each 50 ms packet against the uploaded tone and the simulated mic.
 // Both frequencies span whole cycles, so the two signals are distinguishable.
 export function installProbe() {
   window.tones = Array.from({ length: 4 }, () => ({
-    packets: 0,
-    beat: 0,
+    leakedBeat: 0,
     mic: 0,
+    checks: 0,
+    rendered: 0,
+    firstBar: false,
   }));
   function meter(hz) {
     const sine = new Float32Array(1200);
@@ -90,33 +93,70 @@ export function installProbe() {
   window.measurePacket = (frame) => {
     const turn = window.tones[frame[1] - 1];
     if (frame[0] !== 1 || !turn) return;
-    turn.packets++;
-    if (backing(frame) > 0.06) turn.beat++;
+    if (backing(frame) > 0.06) turn.leakedBeat++;
     if (voice(frame) > 0.15) turn.mic++;
+  };
+
+  // Probe the real speaker mix on all three clients. Keep the original path
+  // intact and measure the uploaded 300 Hz tone separately from the 440 Hz mic.
+  const connect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (to, ...args) {
+    if (
+      this instanceof GainNode &&
+      to === this.context.destination &&
+      !window.measureOutput
+    ) {
+      const analyser = this.context.createAnalyser();
+      analyser.smoothingTimeConstant = 0;
+      analyser.fftSize = 2048;
+      connect.call(this, analyser);
+      const spectrum = new Float32Array(analyser.frequencyBinCount);
+      const bin = Math.round(
+        (300 * analyser.fftSize) / this.context.sampleRate,
+      );
+      window.measureOutput = (index, elapsed) => {
+        const turn = window.tones[index];
+        if (!turn || elapsed < 100) return;
+        analyser.getFloatFrequencyData(spectrum);
+        turn.checks++;
+        if (spectrum[bin] > -40) {
+          turn.rendered++;
+          if (elapsed < 1000) turn.firstBar = true;
+        }
+      };
+    }
+    return connect.call(this, to, ...args);
   };
 }
 
-export async function verify(page, turns) {
+export async function verify(page, turns, track, meter) {
   const info = await page.evaluate(() => ({
     title: document.querySelector("#track strong").textContent,
     bpm: document.querySelector("#track small").textContent,
     beat: JSON.parse(localStorage.getItem("gokusen")).history[0].beat,
     tones: window.tones,
   }));
-  console.log("Received test signals by turn", info.tones);
   assert.equal(info.title, track.title);
   assert.ok(info.bpm.includes(track.bpm + " BPM"));
   assert.equal(info.beat, track.title);
+  if (!meter) return;
+  console.log("Received test signals by turn", info.tones);
   for (const [i, counts] of info.tones.entries()) {
-    if (!turns.includes(i)) {
-      assert.equal(counts.packets, 0, "no loopback to the performing MC");
-      continue;
-    }
-    // 40 packets of count-in, then 320 containing both signals.
-    assert.ok(
-      counts.packets >= turnPackets * 0.96 && counts.packets <= turnPackets,
+    assert.equal(
+      counts.leakedBeat,
+      0,
+      "backing must stay off the voice channel",
     );
-    assert.ok(counts.beat >= 300, "missing uploaded beat on turn " + (i + 1));
-    assert.ok(counts.mic >= 300, "missing microphone on turn " + (i + 1));
+    if (turns.includes(i))
+      assert.ok(
+        counts.mic >= (32 * 60 * 20 * 0.9375) / track.bpm,
+        "missing microphone on turn " + (i + 1),
+      );
+    assert.ok(counts.firstBar, "missing backing at handoff on turn " + (i + 1));
+    // Brief peer-mute toggles during the first two turns also mute the beat.
+    assert.ok(
+      counts.checks >= 20 && counts.rendered >= counts.checks * 0.9,
+      "missing local backing on turn " + (i + 1),
+    );
   }
 }

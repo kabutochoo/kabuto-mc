@@ -180,7 +180,7 @@ export function showPanel(page, { profile, update, join, preview, practice }) {
       ],
       [
         "8小節ずつ交代",
-        "2人が準備を終えると、4拍の合図でスタート。交互に2回ずつラップします。",
+        "最初に4拍の合図。ビートを止めず、先攻と後攻が8小節ずつ交互に2本ラップします。",
       ],
       [
         "ラップと判定",

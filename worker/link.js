@@ -8,7 +8,21 @@ export class MatchLink {
     this.ack = 0;
     this.seq = 0;
     this.last = Date.now();
+    this.clockSamples = [];
     queueMicrotask(() => this.onopen());
+  }
+  syncClock(sent, received, server) {
+    // A delayed response must not move the downbeat. Use a recent low-RTT
+    // sample and discard it after a few polls, even if it was exceptionally fast.
+    const sample = {
+      rtt: received - sent,
+      offset: server - (sent + received) / 2,
+    };
+    this.clockSamples.push(sample);
+    if (this.clockSamples.length > 8) this.clockSamples.shift();
+    this.offset = this.clockSamples.reduce((best, s) =>
+      s.rtt <= best.rtt ? s : best,
+    ).offset;
   }
   send(msg) {
     if (typeof msg === "string" && this.readyState === 1) {
@@ -36,7 +50,7 @@ export class MatchLink {
       body: JSON.stringify({
         sid: this.sid,
         ...batch,
-        ...(batch.seq === 1 ? { consent: this.consent } : {}),
+        ...(batch.seq === 1 ? { consent: this.consent, flow: 1 } : {}),
       }),
       keepalive,
       signal: keepalive ? undefined : AbortSignal.timeout(8000),
@@ -68,7 +82,7 @@ export class MatchLink {
         return this.onmessage({
           data: JSON.stringify({ type: "blocked", receipt: msg.receipt }),
         });
-      this.offset = msg.now - (t + Date.now()) / 2;
+      this.syncClock(t, this.last, msg.now);
       delay = msg.active ? 570 : 1400;
       for (const [n, data] of msg.events) {
         if (n <= this.ack) continue;

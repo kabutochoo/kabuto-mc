@@ -180,9 +180,19 @@
   gap: 8px;
 }
 #cover #check {
+  min-width: 0;
   padding: 0;
   flex: 1;
   gap: 13px;
+}
+.lb-song {
+  min-width: 0;
+}
+.lb-song b {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .lb-art svg {
   display: block;

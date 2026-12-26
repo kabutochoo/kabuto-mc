@@ -15,10 +15,7 @@ class TestProcessor {
 function render(Processor, rate, bpm, voice, adjustMonitor = false) {
   const p = new Processor();
   const post = (data) => p.port.onmessage({ data });
-  const samples =
-    bpm === 96
-      ? undefined
-      : new Float32Array(Math.ceil((rate * 1920) / bpm)).fill(0.15);
+  const samples = new Float32Array(Math.ceil((rate * 1920) / bpm)).fill(0.15);
   const frames = Math.ceil((rate * 2160) / bpm);
   const pcm = new Int16Array(Math.ceil(43200 / bpm) * 1200);
   let written = 0,
@@ -62,7 +59,7 @@ for (const rate of [8000, 16000, 24000, 44100, 48000]) {
   loadWorklet((name, p) => (processors[name] = p), TestProcessor, rate);
   test(`Booth at ${rate} Hz: count-in, last packet and local monitor`, () => {
     const Processor = processors.booth;
-    for (const bpm of [60, 96, 127, 180, 200]) {
+    for (const bpm of [60, 96, 127, 156, 180, 200]) {
       const quiet = render(Processor, rate, bpm, 0);
       const voiced = render(Processor, rate, bpm, 0.1);
       const intro = Math.ceil((240 * 24000) / bpm);

@@ -1,8 +1,5 @@
-export const builtin = Object.freeze({
-  id: "midnight",
-  title: "MIDNIGHT",
-  bpm: 96,
-});
+import { builtin, smoothHatenkoTail } from "./fallback.mjs";
+export { builtin };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 export function checkTrack(track) {
@@ -21,15 +18,28 @@ export function checkTrack(track) {
   return { id, title: title.trim(), bpm };
 }
 
-export async function tracks() {
+// Ignore the non-UUID placeholder returned by earlier catalog servers.
+// A bundled fallback is never a second ticket in the published song pool.
+export function selectableTracks(list) {
+  if (!Array.isArray(list)) throw new Error("ビート一覧を確認できません。");
+  const songs = list
+    .filter(
+      (item) =>
+        typeof item?.id === "string" &&
+        uuid.test(item.id) &&
+        item.id !== builtin.id,
+    )
+    .map(checkTrack);
+  return songs.length ? songs : [builtin];
+}
+
+export async function tracks(signal = AbortSignal.timeout(10000)) {
   const response = await fetch("/tracks", {
     cache: "no-store",
-    signal: AbortSignal.timeout(10000),
+    signal,
   });
   if (!response.ok) throw new Error("ビート一覧を取得できません。");
-  const list = await response.json();
-  if (!Array.isArray(list)) throw new Error("ビート一覧を確認できません。");
-  return list.length ? list.map(checkTrack) : [builtin];
+  return selectableTracks(await response.json());
 }
 
 // The worklet adds its own four-beat count-in. decodeAudioData resamples the
@@ -37,7 +47,6 @@ export async function tracks() {
 export async function loadBeat(ctx, track = builtin, signal) {
   const { id, bpm } = checkTrack(track);
   const config = { config: true, bpm };
-  if (id === builtin.id) return config;
 
   const request = new AbortController();
   const cancel = () => request.abort();
@@ -65,6 +74,7 @@ export async function loadBeat(ctx, track = builtin, signal) {
       }
       for (let i = 0; i < samples.length; i++) samples[i] /= channels;
     }
+    smoothHatenkoTail(track, samples, decoded.sampleRate);
     return { ...config, samples };
   } finally {
     clearTimeout(timeout);
