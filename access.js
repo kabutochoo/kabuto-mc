@@ -4,6 +4,16 @@ const minor = "v2-minor-guardian";
 const ageKey = "mcBracket",
   accessKey = "mcAccess";
 const native = window.ReactNativeWebView;
+export const conductNotice = `
+  <section class="conduct">
+    <h3>ラップ・通話での禁止事項</h3>
+    <ul>
+      <li>乱暴な言葉・下品な表現</li>
+      <li>酒・たばこ・薬物・武器への言及</li>
+      <li>成人向けの重いテーマ</li>
+      <li>脅迫・差別・性的な発言・嫌がらせ</li>
+    </ul>
+  </section>`;
 function read(key) {
   try {
     return localStorage.getItem(key);
@@ -132,8 +142,10 @@ function gate(done) {
       (young
         ? "<p>保護者の方がご確認ください。18歳未満と申告した方同士の対戦・審査・招待です。試合前後の通話はありません。本人確認は行っていません。</p>"
         : "<p>18歳以上と申告した方同士の対戦・審査・招待です。招待対戦だけ、試合の前後も通話ができます。</p>") +
-      "<p>参加者の声は他のMC・審査員に直接届きます。不快な発言を耳にしたり、相手にIPアドレスが伝わる可能性があります。運営は録音しません。相手の録音は防げません。</p>" +
-      "<p>個人情報、連絡先の交換、出会いの誘い、性的な発言、差別、脅迫、嫌がらせは禁止です。消音・通報・ブロックを利用できます。違反者の参加を停止することがあります。</p>" +
+      conductNotice +
+      "<p>個人情報の開示、連絡先の交換、出会いの誘いも禁止です。違反者の参加を停止することがあります。</p>" +
+      "<p>声はほかのMCや審査員に直接届き、相手にIPアドレスが伝わる場合があります。運営は録音しません。相手の録音は防げません。</p>" +
+      "<p>発言の自動判定はありません。不快な発言には「消音」「通報・ブロック」を使えます。</p>" +
       (young
         ? '<label><input id="parentCheck" type="checkbox">私は保護者です。上記を子どもと確認し、音声と端末識別子の利用を含むオンライン参加に同意します。</label>'
         : "") +

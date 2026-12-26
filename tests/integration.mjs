@@ -2,15 +2,22 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { chromium, webkit } from "playwright";
+// macOS: TEST_WEBKIT=1 node tests/integration.mjs
+const allWebKit = process.env.TEST_WEBKIT === "1";
+if (allWebKit && process.env.MIXED)
+  throw new Error("Choose TEST_WEBKIT=1 or MIXED=1, not both");
 const library =
   process.env.TEST_LIBRARY === "1" ? await import("./rtc-library.mjs") : null;
 const server = spawn(process.execPath, ["tests/worker-harness.mjs"], {
-  env: library?.env ?? { ...process.env, PORT: "18988" },
+  env:
+    library?.env ??
+    (allWebKit ? { PORT: "0" } : { ...process.env, PORT: "18988" }),
 });
 const [start] = await once(server.stdout, "data");
-const url = library
-  ? start.toString().trim().split(" ").at(-1)
-  : "http://127.0.0.1:18988";
+const url =
+  library || allWebKit
+    ? start.toString().trim().split(" ").at(-1)
+    : "http://127.0.0.1:18988";
 const pages = [];
 const errors = [];
 async function open(kind, client = browser) {
@@ -21,6 +28,7 @@ async function open(kind, client = browser) {
     if (e.type() === "error") console.error(e.text().slice(0, 180));
   });
   p.on("pageerror", (e) => errors.push(e.message));
+  if (stun) await stun.install(p);
   if (library) await p.addInitScript(library.installProbe);
   await p.addInitScript(() => {
     localStorage.setItem("mcAccess", "v2-adult");
@@ -74,15 +82,21 @@ async function assertNoChat() {
     assert.equal(await p.evaluate(() => !!window.mic?.enabled), false);
   }
 }
-const browser = await chromium.launch({
-  args: [
-    "--disable-audio-output",
-    "--autoplay-policy=no-user-gesture-required",
-    "--disable-features=AudioServiceOutOfProcess",
-  ],
-});
-let safari;
+let browser, safari, stun;
 try {
+  if (allWebKit) {
+    const { loopbackStun } = await import("./rtc-webkit.mjs");
+    stun = await loopbackStun(url);
+    browser = await webkit.launch();
+  } else {
+    browser = await chromium.launch({
+      args: [
+        "--disable-audio-output",
+        "--autoplay-policy=no-user-gesture-required",
+        "--disable-features=AudioServiceOutOfProcess",
+      ],
+    });
+  }
   if (library) await library.seed(url);
   if (process.env.MIXED) safari = await webkit.launch();
   const j = await open("judge");
@@ -98,6 +112,7 @@ try {
   }
   if ((await a.innerText("#role")).includes("後攻")) [a, b] = [b, a];
   assert.equal(await j.evaluate(() => !!window.openedMic), false);
+  if (stun) assert.ok(stun.bindings > 0, "No WebKit loopback STUN requests");
   await toggleMute(a, "#mute");
   await assertNoChat();
   console.log("Both MCs ready, no public lobby chat, judge has no microphone");
@@ -178,7 +193,11 @@ try {
   console.error(errors);
   throw e;
 } finally {
-  await browser.close();
-  await safari?.close();
-  server.kill();
+  try {
+    await browser?.close();
+    await safari?.close();
+  } finally {
+    stun?.close();
+    server.kill();
+  }
 }

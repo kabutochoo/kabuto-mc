@@ -1,6 +1,7 @@
 import "./style.css";
 import {
   access,
+  conductNotice,
   requireAccess,
   identity,
   deviceToken,
@@ -102,9 +103,10 @@ $("root").innerHTML = `
  <p id="note"></p>
  </div>
 </main>
-<dialog class="modal" id="rules"><h2 id="mode"></h2><p id="policy"></p>
-<p>脅迫・差別・性的な発言は禁止です。個人情報を話さないでください。直接通信のため相手にIPアドレスが伝わる場合があります。</p>
-<p>イヤホンを推奨します。「消音」で相手の音声とビートを止められます。運営は音声を保存しません。</p><p id="number"></p>
+<dialog class="modal" id="rules" aria-labelledby="mode"><h2 id="mode" tabindex="-1" autofocus></h2><p id="policy"></p>
+${conductNotice}
+<p>個人情報は話さないでください。運営は録音しません。相手にIPアドレスが伝わる場合があります。</p>
+<p>イヤホン推奨。不快なときは「消音」、違反には「通報・ブロック」を使えます。</p><p id="number"></p>
 <button class="primary" id="accept"></button><button data-close>戻る</button></dialog>
 <dialog class="modal" id="leave"><h2>試合を続けますか？</h2><p id="leaveNotice"></p><button id="stay" data-close>試合に戻る</button><button id="giveup">棄権して退出</button></dialog>
 <dialog class="modal" id="report"><h2>通報・ブロック</h2><p>この相手と再びマッチしないようにして退出します。</p>
@@ -188,8 +190,8 @@ function openRules(kind) {
       ? "試合中のラップを聴いて、終了後45秒以内に投票します。マイクは使いません。試合前後の通話は聞こえません。"
       : privateChat()
         ? "招待した相手とマイクの許可後に通話を開始します。両者の準備が完了すると8小節ずつ2本。試合中は自分の番だけ声が届き、終了後は2人の通話に戻ります。"
-        : "4拍の合図のあと、8小節ずつ交互に2本。マイクの音声を送るのは自分の8小節だけです。試合前後の通話はありません。" +
-          (mode === "find" ? "参加中の審査員にもラップが届きます。" : ""),
+        : "4拍の合図で8小節ずつ2本。声が届くのは自分の番だけです。試合前後の通話はありません。" +
+          (mode === "find" ? "審査員もラップを聴きます。" : ""),
   );
   set(
     "accept",
@@ -201,6 +203,7 @@ function openRules(kind) {
     }[mode],
   );
   $("rules").showModal();
+  $("rules").scrollTop = 0;
 }
 $("rules").onclose = () => {
   if (phase !== "home") return;

@@ -69,8 +69,21 @@ function installProbe() {
   };
 }
 
+async function checkNotice(page, dialog) {
+  const list = page.locator(dialog + " .conduct");
+  await list.waitFor();
+  const rules = await list.innerText();
+  for (const word of ["乱暴", "下品", "酒", "たばこ", "薬物", "武器", "成人向け"]) {
+    assert.ok(rules.includes(word), word);
+  }
+  assert.ok(await page.locator(dialog).evaluate(
+    (el) => el.scrollWidth <= el.clientWidth + 1,
+  ));
+}
+
 async function acceptGuardian(page) {
   await page.click("#guardian");
+  await checkNotice(page, ".entry");
   assert.equal(await page.locator("#ageAdult").count(), 0);
   assert.equal(await page.isDisabled("#agree"), true);
   await page.check("#termsCheck");
@@ -81,6 +94,7 @@ async function acceptGuardian(page) {
   await page.check("#termsCheck");
   await page.click("#agree");
   assert.equal(await consent(page), minor);
+  await checkNotice(page, "#rules");
 }
 
 async function checkSilence(pages, afterMatch = false) {
@@ -201,6 +215,7 @@ async function test(engine) {
       browser,
       host.context(),
     );
+    await checkNotice(judge, "#rules");
     await judge.click("#accept");
     await judge
       .getByText("審査する試合を探しています", { exact: true })
@@ -246,8 +261,10 @@ async function test(engine) {
     await adult.click("#ageAdult");
     await adult.click("#confirmAge");
     assert.equal(await adult.locator("#parentCheck").count(), 0);
+    await checkNotice(adult, ".entry");
     await adult.check("#termsCheck");
     await adult.click("#agree");
+    await checkNotice(adult, "#rules");
     await adult.click("#accept");
     await adult.getByText(/招待リンクの期限か参加区分/).waitFor();
     for (const p of [adult, host]) {

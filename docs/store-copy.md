@@ -1,6 +1,6 @@
 # カブトMCバトル　App Store 掲載原稿
 
-配信地域は日本、価格は無料、掲載言語は日本語を想定しています。各欄には枠内の本文を使います。
+配信地域は日本、価格は無料、掲載言語は日本語です。メインカテゴリはエンターテインメント、サブカテゴリはミュージックを指定します。各欄には枠内の本文を使います。
 
 ## App Store 掲載用
 
@@ -34,6 +34,7 @@
 オンラインで遊ぶ前に
 ・年齢区分は自己申告です。招待、対戦、審査は18歳未満同士、18歳以上同士に分かれます。18歳未満の方は、保護者ご本人が端末で同意してから参加できます。
 ・試合中は自分の8小節だけ、相手と参加中の審査員に声が届きます。試合の前後に2人で話せるのは、18歳以上同士の招待対戦だけです。
+・乱暴な言葉や下品な表現、酒・たばこ・薬物・武器への言及、成人向けの重いテーマは禁止です。
 ・運営は声を録音・保存しません。相手による録音は防げないため、本名や連絡先は話さないでください。
 ・相手の音を止めたいときは「消音」、迷惑行為には「通報・ブロック」を使えます。
 
@@ -101,7 +102,7 @@ Aで「友達と対戦」→「ルームを作る」を選び、同意後に「�
 3台で公開対戦
 招待ルームを退出後、Cで「審査員として参加」、AとBで「対戦相手を探す」を選び、各端末で同意して検索します。公開マッチングのため他の参加者と組む場合があります。審査員1名の表示を確認後、両MCがマイクを許可して「準備完了」を押します。Cはマイクを使わず試合を最初から聴き、終了後45秒以内に先攻か後攻に投票します。
 
-試合では各MCの番だけ相手と参加中の審査員に声を送信します。運営は録音・保存しません。対戦画面で消音、通報、ブロックが可能です。運営用の音源管理は管理者が外部ブラウザで行います。
+試合では各MCの番だけ相手と参加中の審査員に声を送信します。運営は録音・保存しません。対戦画面で消音、通報、ブロックが可能です。参加のたびに禁止事項を表示します。生音声の自動判定は行いません。運営者は原則48時間以内に通報を確認し、必要に応じて利用停止を行います。運営用の音源管理は管理者が外部ブラウザで行います。
 ```
 
 ### 審査メモ案（英語）
@@ -121,7 +122,7 @@ On A, tap 友達と対戦, then ルームを作る. Confirm and tap 招待リン
 Three iPhones, public match
 Leave the private room. On C, tap 審査員として参加 first. On A and B, tap 対戦相手を探す. Confirm on all devices. Public matchmaking may pair you with other users. Wait for one judge to appear, then both MCs enable the microphone and tap 準備完了. C listens throughout without a microphone and votes for the first or second MC within 45 seconds after the last turn.
 
-During play, only the active MC sends voice to the opponent and any judge. We do not record or store voice. In-match controls allow muting, reporting and blocking. Administrators manage backing tracks in an external browser.
+During play, only the active MC sends voice to the opponent and any judge. We do not record or store voice. In-match controls allow muting, reporting and blocking. Rules appear before each session. Live audio is not automatically filtered. The operator aims to review reports within 48 hours and can suspend users. Administrators manage backing tracks in an external browser.
 ```
 
 ## 入力前の確認
@@ -132,12 +133,12 @@ During play, only the active MC sends voice to the opponent and any judge. We do
 | --- | ---: | ---: | ---: |
 | アプリ名 | 8 | 20 | 2〜30文字 |
 | サブタイトル | 18 | 52 | 30文字 |
-| 説明 | 578 | 1664 | 4,000文字 |
+| 説明 | 624 | 1800 | 4,000文字 |
 | キーワード | 38 | 94 | 100バイト |
 | プロモーション用テキスト | 72 | 214 | 170文字 |
 | TestFlight でテストする内容 | 708 | 2022 | — |
-| 審査メモ案（日本語） | 612 | 1748 | 4,000バイト |
-| 審査メモ案（英語） | 1425 | 1547 | 4,000バイト |
-| 審査メモ（日英を続けて入力） | 2039 | 3297 | 4,000バイト |
+| 審査メモ案（日本語） | 680 | 1948 | 4,000バイト |
+| 審査メモ案（英語） | 1576 | 1698 | 4,000バイト |
+| 審査メモ（日英を続けて入力） | 2258 | 3648 | 4,000バイト |
 
 名称とサブタイトルはAppleの[アプリ情報](https://developer.apple.com/jp/help/app-store-connect/reference/app-information/app-information/)、説明、キーワード、プロモーション用テキスト、審査メモは[プラットフォームバージョン情報](https://developer.apple.com/jp/help/app-store-connect/reference/app-information/platform-version-information/)に沿って確認しました。[TestFlightのテスト内容](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/)は実測値を記載しています。

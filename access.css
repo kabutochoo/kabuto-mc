@@ -70,9 +70,10 @@
 }
 .entry .legal {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 16px;
+  gap: 0 12px;
   margin-bottom: 6px;
 }
 .entry .inline {
@@ -122,4 +123,60 @@
 }
 .entry button:focus-visible {
   outline: 2px solid white;
+}
+
+/* The dialog heading receives reading focus only. Keep focus rings on all controls. */
+#mode[tabindex="-1"]:focus,
+#gate-title[tabindex="-1"]:focus {
+  outline: none;
+}
+.entry .conduct,
+#rules .conduct {
+  margin: 12px 0;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: #ffda2310;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.55;
+  line-break: strict;
+}
+.conduct h3 {
+  margin: 0 0 4px;
+  font-size: inherit;
+  color: var(--yellow);
+}
+.conduct ul {
+  padding-inline-start: 1.15em;
+  margin: 0;
+}
+.conduct li::marker {
+  color: var(--yellow);
+}
+@media (max-width: 360px), (max-height: 750px) {
+  dialog.entry,
+  dialog#rules {
+    padding: 16px 14px 12px;
+  }
+  /* The dialog heading receives reading focus only. Keep focus rings on all controls. */
+#mode[tabindex="-1"]:focus,
+#gate-title[tabindex="-1"]:focus {
+  outline: none;
+}
+.entry .conduct,
+  #rules .conduct {
+    margin: 8px 0;
+    padding: 8px 10px;
+    line-height: 1.45;
+  }
+  .entry p,
+  #rules p {
+    margin: 8px 0;
+    line-height: 1.5;
+  }
+  #rules button {
+    margin-top: 6px;
+    min-height: 44px;
+    padding-block: 10px;
+  }
 }
