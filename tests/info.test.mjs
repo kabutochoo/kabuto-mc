@@ -20,6 +20,32 @@ test("規約はラップと招待通話の両方で4種類の表現を禁止す�
   assert.match(html, /18歳未満.*保護者自身が同意/);
 });
 
+test("規約は権利を持つラップと許可を得たラップに限定し、権利の移転や再利用を含めない", async () => {
+  const html = await page("/terms");
+  assert.match(
+    html,
+    /自分が権利を持つか、権利者から必要な許可を得たラップだけ/,
+  );
+  assert.match(html, /本人が持つ権利は.*本人に残ります/);
+  assert.match(
+    html,
+    /この同意に、運営者による音声の録音・保存や配信後の再利用は含まれません/,
+  );
+});
+
+test("規約はMCの送信先と時間を限定し、審査員の音声や招待通話を他者に送信しない", async () => {
+  const html = await page("/terms");
+  assert.match(
+    html,
+    /MCは、試合中の自分の番.*に限り、自分のラップを対戦相手と参加中の審査員にリアルタイムで送信することに同意/,
+  );
+  assert.match(html, /審査員の声は送信しません/);
+  assert.match(
+    html,
+    /18歳以上同士の招待対戦に限り.*マイクの許可後.*試合の前後も通話の音声を対戦相手にだけ送信することに同意/,
+  );
+});
+
 test("通報を確認する人・期限・違反時の措置が公開3ページで一致する", async () => {
   for (const path of ["/terms", "/support", "/privacy"]) {
     assert.match(
