@@ -111,6 +111,7 @@ async function session(t, id, allowChat) {
   for (const to of [0, 1, 2]) {
     if (to === id || (allowChat && to === 2)) continue;
     audio.links.set(to, {
+      close() {},
       peer: { connectionState: "connected", close() {} },
       pipe: {
         readyState: "open",

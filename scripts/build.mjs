@@ -45,7 +45,7 @@ if (target === "site/worker") {
   copyFileSync("drizzle/0000_arena.sql", "site/drizzle/0000_arena.sql");
   writeFileSync(
     "site/README.md",
-    "# カブトMCバトル\n\nWorker for https://github.com/kabutochoo/kabuto-mc. The site uses D1 for matching, votes and reports. Audio is sent only between peers.\n",
+    "# カブトMCバトル\n\nWorker for https://github.com/kabutochoo/kabuto-mc. The site uses D1 for matching, votes and reports. WebRTC audio uses direct connections or encrypted TURN relay. The Worker never handles media.\n",
   );
   writeFileSync(target + "/index.js", code);
 } else writeFileSync(target + "/index.mjs", code);

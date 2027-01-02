@@ -1,3 +1,4 @@
+import { VoiceLink } from "./rtc-link.js";
 import { builtin, checkTrack, loadBeat } from "./beats.js";
 
 // The signalling service never handles PCM. Each data channel carries only
@@ -12,24 +13,10 @@ const CONNECT_ERROR =
 const MICROPHONE_ERROR = "マイクが切断されました。接続を確認してください。";
 const clamp = (value) => Math.max(0, Math.min(1, value));
 
-function waitForCandidates(peer) {
-  if (peer.iceGatheringState === "complete") return;
-  return new Promise((resolve) => {
-    const finish = () => {
-      clearTimeout(timer);
-      peer.onicegatheringstatechange = null;
-      resolve();
-    };
-    const timer = setTimeout(finish, 3000);
-    peer.onicegatheringstatechange = () => {
-      if (peer.iceGatheringState === "complete") finish();
-    };
-  });
-}
-
 export class BattleAudio {
   constructor({
     signal,
+    relayServers = async () => [],
     done,
     error,
     changed,
@@ -37,6 +24,7 @@ export class BattleAudio {
     allowChat = false,
   }) {
     this.signal = signal;
+    this.relayServers = relayServers;
     this.done = done;
     this.error = error;
     this.changed = changed;
@@ -76,7 +64,7 @@ export class BattleAudio {
   open(id) {
     const link = this.links.get(id);
     return (
-      link?.pipe.readyState === "open" &&
+      link?.pipe?.readyState === "open" &&
       !["disconnected", "failed", "closed"].includes(link.peer.connectionState)
     );
   }
@@ -85,6 +73,15 @@ export class BattleAudio {
     return this.id === 2
       ? this.open(0) && this.open(1)
       : this.open(1 - this.id);
+  }
+  get opponent() {
+    return this.links.get(1 - this.id);
+  }
+  get retryable() {
+    return !!this.opponent?.retryable && !this.connected;
+  }
+  get reconnecting() {
+    return !!this.opponent?.generation && !this.connected;
   }
   get talking() {
     return (
@@ -285,6 +282,8 @@ export class BattleAudio {
     }
     const status = [
       this.connected,
+      this.retryable,
+      this.reconnecting,
       this.hasMic,
       talking,
       this.muted,
@@ -297,105 +296,131 @@ export class BattleAudio {
     this.changed();
   }
 
-  room(id, judged) {
+  room(id, judged, ice = []) {
     if (this.closed) return;
     this.id = id;
     if (!judged) this.drop(2);
     for (let other = 0; other < (judged ? 3 : 2); other++) {
       if (other === id || this.links.has(other)) continue;
-      try {
-        this.connect(other);
-      } catch {
-        if (other !== 2) return this.fail(CONNECT_ERROR);
-      }
+      this.connect(other, ice[other] === true);
     }
     this.watchdog ??= setInterval(() => this.check(), 500);
     this.update();
   }
 
-  connect(other) {
-    const local = ["127.0.0.1", "localhost", "[::1]"].includes(
-      location.hostname,
-    );
-    const peer = new RTCPeerConnection({
-      iceServers: local ? [] : [{ urls: "stun:stun.l.google.com:19302" }],
+  connect(other, modern, generation = 0) {
+    this.drop(other);
+    const link = new VoiceLink({
+      other,
+      offerer: this.id < other,
+      modern,
+      generation,
+      relayServers: this.relayServers,
+      signal: this.signal,
+      play: (from, data) => this.play(from, data),
+      changed: () => {
+        if (this.links.get(other) !== link) return;
+        if (this.open(other)) {
+          link.since = performance.now();
+          link.opened = true;
+          link.retryable = false;
+        }
+        this.update();
+      },
     });
-    const pipe = peer.createDataChannel("audio", {
-      negotiated: true,
-      id: 0,
-      ordered: true,
-      maxRetransmits: 2,
-    });
-    const link = { peer, pipe, other, since: performance.now() };
     this.links.set(other, link);
-    pipe.binaryType = "arraybuffer";
-    pipe.onmessage = ({ data }) => this.play(other, data);
-    pipe.onopen =
-      pipe.onclose =
-      peer.onconnectionstatechange =
-        () => {
-          if (this.open(other)) link.opened = true;
-          this.update();
-        };
-    // The lower-numbered participant always offers, avoiding simultaneous offers.
-    if (this.id < other)
-      this.describe(link, true).catch(() => this.negotiationFailed(link));
+    this.update();
+    return link;
   }
 
-  async describe(link, offer) {
-    const { peer, other } = link;
-    const local = offer ? await peer.createOffer() : await peer.createAnswer();
-    await peer.setLocalDescription(local);
-    await waitForCandidates(peer);
-    if (this.links.get(other) !== link) return;
-    const { type, sdp } = peer.localDescription;
-    this.signal(other, { type, sdp });
-  }
-
-  async receive(from, description) {
-    const link = this.links.get(from);
-    if (
-      !link ||
-      link.received ||
-      description?.type !== (from < this.id ? "offer" : "answer") ||
-      typeof description.sdp !== "string"
-    )
+  // Recreate both ends, including on WebKit versions that don't implement
+  // restartIce(). The answerer can ask for a restart but never sends offers.
+  retry(link = this.opponent, requested = false) {
+    if (!link?.modern || this.closed || (!requested && this.open(link.other)))
       return;
-    link.received = true;
-    try {
-      await link.peer.setRemoteDescription(description);
-      if (from < this.id && this.links.get(from) === link)
-        await this.describe(link, false);
-    } catch {
-      this.negotiationFailed(link);
+    if (this.state === "turn" && this.id !== 2 && link.other !== 2) return;
+    if (link.offerer) this.connect(link.other, true, link.generation + 1);
+    else {
+      link.since = performance.now();
+      link.retryable = false;
+      link.signal({ type: "retry" });
+      this.update();
     }
   }
 
-  negotiationFailed(link) {
-    if (link.other !== 2 && this.links.get(link.other) === link)
-      this.fail(CONNECT_ERROR);
+  receive(from, message) {
+    let link = this.links.get(from);
+    if (!link || !message || this.closed) return;
+    if (link.modern) {
+      const n = message.generation;
+      if (!Number.isSafeInteger(n) || n < 0) return;
+      if (message.type === "retry") {
+        // The previous offer may not have made it as far as signalling.
+        if (
+          link.offerer &&
+          performance.now() - link.created >= 4000 &&
+          (n === link.generation || (n < link.generation && !this.open(from)))
+        )
+          this.retry(link, true);
+        return;
+      }
+      if (n < link.generation) return;
+      if (n > link.generation) {
+        if (
+          link.offerer ||
+          message.type !== "offer" ||
+          typeof message.sdp !== "string" ||
+          (this.state === "turn" && this.id !== 2 && from !== 2)
+        )
+          return;
+        link = this.connect(from, true, n);
+      }
+    }
+    return link.receive(message);
   }
 
   drop(other) {
     const link = this.links.get(other);
     if (!link) return;
     this.links.delete(other);
-    link.pipe.onmessage = link.pipe.onopen = link.pipe.onclose = null;
-    link.peer.onconnectionstatechange = null;
-    link.pipe.close();
-    link.peer.close();
+    link.close();
   }
 
   check() {
     if (this.closed || document.hidden) return;
     const now = performance.now();
     for (const link of this.links.values()) {
-      // A missing judge never ends the MCs' match. The judge checks both links.
-      if (link.other === 2) continue;
       if (this.open(link.other)) {
         link.opened = true;
         link.since = now;
-      } else if (now - link.since > (link.opened ? 5000 : 20000)) {
+        continue;
+      }
+      const age = now - link.since;
+      const joining =
+        link.modern &&
+        (this.state !== "turn" || this.id === 2 || link.other === 2);
+      if (
+        joining &&
+        (link.generation === 0 || link.opened) &&
+        link.offerer &&
+        (age >= 9000 || ((link.failed || link.opened) && age >= 2500))
+      ) {
+        this.retry(link);
+        continue;
+      }
+      // A judge's failed link never ends the MCs' battle.
+      if (link.other === 2) continue;
+      if (joining && this.id !== 2) {
+        if (age > 90000) return this.fail(CONNECT_ERROR);
+        if (
+          !link.retryable &&
+          (age >= (link.generation ? 9000 : 13000) ||
+            (link.generation && link.failed && age >= 3000))
+        ) {
+          link.retryable = true;
+          this.update();
+        }
+      } else if (age > (link.opened ? 5000 : 20000)) {
         return this.fail(link.opened ? NETWORK_ERROR : CONNECT_ERROR);
       }
     }

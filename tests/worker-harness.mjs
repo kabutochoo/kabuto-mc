@@ -70,6 +70,7 @@ if (import.meta.main) {
     "/",
     "/booth.js",
     "/session",
+    "/ice",
     "/publish",
     "/tracks",
     "/health",
@@ -84,12 +85,14 @@ if (import.meta.main) {
     try {
       const url = new URL(req.url, origin);
       const publish = url.pathname === "/publish";
+      const post =
+        publish || url.pathname === "/session" || url.pathname === "/ice";
       const beat = /^\/beats\/[0-9a-f-]{36}\.m4a$/.test(url.pathname);
       if (
         url.origin !== origin ||
         (!allowed.has(url.pathname) && !beat) ||
         (req.headers.origin && req.headers.origin !== origin) ||
-        req.method !== (url.pathname === "/session" || publish ? "POST" : "GET")
+        req.method !== (post ? "POST" : "GET")
       )
         return res.writeHead(404).end();
       const init = { method: req.method, headers: req.headers };

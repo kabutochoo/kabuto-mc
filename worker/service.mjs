@@ -1,4 +1,5 @@
 import { infoPage } from "./info.mjs";
+import { generateIceServers, turnConfigured } from "./turn.mjs";
 import { builtin } from "../fallback.mjs";
 
 const out = (data, status = 200) =>
@@ -6,6 +7,8 @@ const out = (data, status = 200) =>
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const maxUpload = 16 * 1024 * 1024;
 const maxIdle = 30000;
+const iceWindow = 60000;
+const iceLimit = 96;
 // One count-in and four consecutive eight-bar turns. Allow the last voice
 // packets to play out before switching to voting or invitation chat.
 const introBeats = 4;
@@ -112,6 +115,8 @@ function newReportId(prefixes) {
   return id;
 }
 function pruneHistory(state, now) {
+  for (const [key, at] of Object.entries(state.iceRequests ?? {}))
+    if (now - at >= iceWindow) delete state.iceRequests[key];
   for (const [key, receipt] of Object.entries(state.retired ?? {}))
     if (receipt.until <= now) delete state.retired[key];
   for (const [pair, report] of Object.entries(state.blocks)) {
@@ -360,7 +365,70 @@ async function beatFile(env, id) {
     },
   });
 }
-async function admission(command, consent, flow) {
+function iceMember({ users, rooms, suspensions }, sid) {
+  const user = users[sid];
+  const room = rooms[user?.room];
+  const now = Date.now();
+  return (
+    user &&
+    !user.closed &&
+    now - user.seen <= maxIdle &&
+    !suspensions?.[user.tag] &&
+    room?.ids.length >= 2 &&
+    room.ids.includes(sid) &&
+    activeRoom(room, users, now)
+  );
+}
+async function ice(req, env, url) {
+  const empty = (status = 200) => out({ iceServers: [] }, status);
+  if (req.method !== "POST") return empty(405);
+  const origin = req.headers.get("origin");
+  if (origin !== null && origin !== url.origin) return empty(403);
+  if (
+    url.search ||
+    req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !==
+      "application/json"
+  )
+    return empty(400);
+  const bytes = await readLimited(req, 256);
+  if (!bytes) return empty(413);
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return empty(400);
+  }
+  const sid = body?.sid;
+  if (
+    typeof sid !== "string" ||
+    !/^[a-f0-9]{32}$/.test(sid) ||
+    Object.keys(body).length !== 1
+  )
+    return empty(400);
+
+  if (!turnConfigured(env))
+    return empty(iceMember(await readArena(env.DB), sid) ? 200 : 403);
+
+  // Reserve before contacting Cloudflare. The D1 compare-and-swap may retry,
+  // so its callback must never issue credentials. Keep only a short-lived
+  // digest and timestamp across sessions, including failed upstream attempts.
+  const key = await hash("ice/" + sid);
+  const reservation = await update(env.DB, (state) => {
+    if (!iceMember(state, sid)) return empty(403);
+    const requests = (state.iceRequests ??= {});
+    if (key in requests || Object.keys(requests).length >= iceLimit)
+      return empty(429);
+    requests[key] = Date.now();
+    return { ok: true };
+  });
+  if (!reservation.ok) return empty(reservation.status);
+  const iceServers = await generateIceServers(env);
+  // The MC or judge may have left while the issuer was responding.
+  if (iceServers.length && !iceMember(await readArena(env.DB), sid))
+    return empty(403);
+  return out({ iceServers });
+}
+async function admission(command, consent, flow, ice) {
   const match = /^(find|judge) ([a-f0-9]{32})$/.exec(command);
   const invite = /^(create|join) ([a-f0-9]{32}) ([a-f0-9]{32})$/.exec(command);
   if (!match && !invite) return null;
@@ -378,6 +446,7 @@ async function admission(command, consent, flow) {
     tag,
     cohort,
     flow: flow === 1 ? 1 : undefined,
+    ice: ice === 1 ? 1 : undefined,
     groupSeal,
     conflict,
   };
@@ -408,7 +477,14 @@ function lifecycle(state, time) {
       ++p.last,
       typeof event === "string" ? event : JSON.stringify(event),
     ]);
-    if (p.log.length > 20) p.log.shift();
+    if (p.log.length > 20) {
+      // A burst of candidates must not evict the unacknowledged room,
+      // offer or start event. Keep the event numbers in delivery order.
+      const candidate = p.log.findIndex(([, data]) =>
+        /^rtc [012] \{"type":"ice"/.test(data),
+      );
+      p.log.splice(Math.max(0, candidate), 1);
+    }
   }
   function all(room, type, extra = {}) {
     room.ids.forEach((key, id) =>
@@ -419,6 +495,7 @@ function lifecycle(state, time) {
     all(r, "room", {
       count: Math.min(2, r.ids.length),
       ready: r.ids.slice(0, 2).map((k) => !!users[k].ready),
+      ice: r.ids.map((k) => users[k].ice === 1),
       track: r.track,
     });
   }
@@ -560,6 +637,7 @@ function transact(state, me, cmds, ack, time, entry, seq) {
       cohort,
       groupSeal: entry.groupSeal,
       flow: entry.flow,
+      ice: entry.ice,
       last: 0,
       rtcCount: 0,
       log: [],
@@ -681,14 +759,24 @@ function transact(state, me, cmds, ack, time, entry, seq) {
         if (!p.rtcSince || time - p.rtcSince >= 60000) {
           p.rtcSince = time;
           p.rtcCount = 0;
+          p.rtcBytes = 0;
         }
         if (
           i !== dest &&
           r.ids[dest] &&
-          msg.length <= 6000 &&
-          ++p.rtcCount <= 10
-        )
+          msg.length <= 12000 &&
+          p.rtcCount < 48 &&
+          (p.rtcBytes ?? 0) + msg.length <= 48000
+        ) {
+          // Batched trickle ICE and retries need more small messages than
+          // a single description. Bound the aggregate per participant too.
+          p.rtcCount++;
+          p.rtcBytes = (p.rtcBytes ?? 0) + msg.length;
           emit(r.ids[dest], "rtc " + i + msg.slice(5));
+        }
+      } else if (msg === "unready" && i < 2 && r.index < 0 && p.ready) {
+        p.ready = false;
+        lobby(r);
       } else if (
         msg === "ready" &&
         i < 2 &&
@@ -757,6 +845,8 @@ export default {
       });
     if (path === "/publish" && req.method === "POST")
       return publish(req, env, url.searchParams.get("action"));
+    if (path === "/ice")
+      return ice(req, env, url).catch(() => out({ iceServers: [] }));
     if (path === "/tracks" && req.method === "GET") {
       const songs = enabledTracks(await readArena(env.DB));
       return out(songs.length ? songs : [builtin]);
@@ -804,7 +894,9 @@ export default {
     )
       return out({ code: 4006 });
     const entry =
-      seq === 1 ? await admission(cmds[0], batch.consent, batch.flow) : null;
+      seq === 1
+        ? await admission(cmds[0], batch.consent, batch.flow, batch.ice)
+        : null;
     if (seq === 1 && !entry)
       return out({ code: /^(create|join) /.test(cmds[0]) ? 4001 : 4002 });
     return update(env.DB, (s) =>

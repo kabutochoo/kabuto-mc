@@ -5,9 +5,13 @@ import { chromium, webkit } from "playwright";
 import { builtin } from "../fallback.mjs";
 import { env, seed, installProbe, verify } from "./rtc-library.mjs";
 // macOS: TEST_WEBKIT=1 node tests/integration.mjs
+// Add STUN_DELAY_MS=3600 for late candidates or STUN_FAIL_FIRST=1 for a retry.
 const allWebKit = process.env.TEST_WEBKIT === "1";
 if (allWebKit && process.env.MIXED)
   throw new Error("Choose TEST_WEBKIT=1 or MIXED=1, not both");
+const stunFault = process.env.STUN_DELAY_MS || process.env.STUN_FAIL_FIRST;
+if (stunFault && !allWebKit)
+  throw new Error("STUN fault tests require TEST_WEBKIT=1");
 // The default tempo exercises fractional sample and 50 ms packet boundaries.
 // The spectrum test uses 120 BPM for full packets of both reference tones.
 const meter = process.env.TEST_LIBRARY === "1";
@@ -30,7 +34,7 @@ async function open(kind, client = browser) {
     if (e.type() === "error") console.error(e.text().slice(0, 180));
   });
   p.on("pageerror", (e) => errors.push(e.message));
-  if (stun) await stun.install(p);
+  if (stun) await stun.install(p, kind);
   if (meter) await p.addInitScript(installProbe);
   await p.addInitScript(() => {
     localStorage.setItem("mcAccess", "v2-adult");
@@ -137,12 +141,14 @@ try {
   );
   let b = await open("match");
   for (const p of [a, b]) {
-    await p.locator("#ready:enabled").waitFor();
+    await p
+      .locator("#ready:enabled")
+      .waitFor({ timeout: stunFault ? 45000 : 20000 });
     assert.equal(await p.evaluate(() => window.mic.readyState), "live");
   }
   if ((await a.innerText("#role")).includes("後攻")) [a, b] = [b, a];
   assert.equal(await j.evaluate(() => !!window.openedMic), false);
-  if (stun) assert.ok(stun.bindings > 0, "No WebKit loopback STUN requests");
+  if (stun) await stun.verify(a, b);
   await toggleMute(a, "#mute");
   await assertNoChat();
   console.log("Both MCs ready, no public lobby chat, judge has no microphone");

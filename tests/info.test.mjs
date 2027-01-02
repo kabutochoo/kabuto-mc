@@ -68,6 +68,9 @@ test("プライバシーは音声の経路と事業者ログ・復旧用デー�
   assert.match(html, /同意前でも.*ホーム画面.*通信します/);
   assert.match(html, /音量の設定値をURLに含めて/);
   assert.match(html, /GoogleのSTUN.*IPアドレス.*対戦・審査の相手/);
+  assert.match(html, /WebRTC.*暗号化.*Cloudflareの中継（TURN）/);
+  assert.match(await page("/terms"), /暗号化.*Cloudflareの中継/);
+  assert.match(await page("/support"), /音声を再接続.*部屋を出ずに/);
   assert.match(html, /通信・配信事業者.*IPアドレス.*URL.*ログに記録/);
   assert.match(html, /Cloudflare.*自動アクセス.*Cookie/);
   assert.match(html, /運営者は独自のアクセスログを保存しません/);

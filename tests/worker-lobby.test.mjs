@@ -134,6 +134,8 @@ test("MatchLink advertises continuous audio at admission and favors recent low-l
   await link.request({ seq: 1 });
   await link.request({ seq: 2 });
   assert.equal(bodies[0].flow, 1);
+  assert.equal(bodies[0].ice, 1);
+  assert.equal(bodies[1].ice, undefined);
   assert.equal(bodies[1].flow, undefined);
   link.syncClock(0, 20, 110);
   link.syncClock(1000, 1800, 1100);
@@ -363,6 +365,46 @@ test("Invitations bind each MC's own device and respect blocks in both modes", a
   assert.equal(await player().send("find " + host.key), "waiting");
   await health(2, 0);
   assert.equal(Object.keys((await read()).rooms).length, 0);
+});
+
+test("Reconnecting revokes readiness until both MCs are connected again", async (t) => {
+  const { mc, judge, health } = await lobby(t, [1, 1, 1]);
+  await mc[0].send("ready");
+  assert.equal(await mc[0].send("unready"), "room");
+  const waiting = await mc[1].request("ready");
+  assert.deepEqual(JSON.parse(waiting.events.at(-1)[1]).ready, [false, true]);
+  await judge.send("unready");
+  await health(3, 0);
+  assert.equal(await mc[0].send("ready"), "turn");
+  assert.equal(await mc[0].send("unready"), null);
+  await health(3, 1);
+});
+
+test("Large SDP and a burst of ICE candidates preserve the other MC's room and offer", async (t) => {
+  const { player, post } = setup(t);
+  const host = player(),
+    guest = player(),
+    room = token();
+  const options = { consent: "v2-adult", ice: 1 };
+  await post(host.sid, 1, ["create " + room + " " + host.key], 0, options);
+  await post(guest.sid, 1, ["join " + room + " " + guest.key], 0, options);
+  const offer = JSON.stringify({
+    type: "offer",
+    generation: 0,
+    sdp: "x".repeat(7300),
+  });
+  await post(host.sid, 2, ["rtc 1 " + offer]);
+  for (let seq = 3; seq < 6; seq++)
+    await post(
+      host.sid,
+      seq,
+      Array(10).fill('rtc 1 {"type":"ice","generation":0,"candidates":[]}'),
+    );
+  const { events } = await post(guest.sid, 2, []);
+  assert.equal(events.length, 20);
+  assert.deepEqual(JSON.parse(events[0][1]).ice, [true, true]);
+  assert.equal(events[1][1], "rtc 0 " + offer);
+  assert.equal(events.at(-1)[0], 32);
 });
 
 test("Unclaimed invitations time out, and the host can immediately queue again", async (t) => {

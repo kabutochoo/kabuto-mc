@@ -93,8 +93,9 @@ $("root").innerHTML = `
  <div id="actions">
  <div id="track" hidden><div><strong></strong><small></small></div><button id="audition" hidden>試聴</button></div>
  <div id="listen" hidden><button id="peer0" hidden></button><button id="peer1" hidden></button></div>
- <div id="voice" hidden><span id="micStatus"></span><button id="mute">ミュート</button></div>
+ <div id="voice" hidden><span id="micStatus" role="status"></span><button id="mute">ミュート</button></div>
  <button class="primary" id="mic" hidden>マイクを許可して通話</button>
+ <button class="primary" id="retryVoice" hidden>音声を再接続</button>
  <button class="primary" id="share" hidden>招待リンクを共有</button>
  <button class="primary" hidden id="ready">準備完了</button>
  <div id="vote" hidden><button id="first">先攻に投票</button><button id="second">後攻に投票</button></div>
@@ -105,7 +106,7 @@ $("root").innerHTML = `
 </main>
 <dialog class="modal" id="rules" aria-labelledby="mode"><h2 id="mode" tabindex="-1" autofocus></h2><p id="policy"></p>
 ${conductNotice}
-<p>個人情報は話さないでください。運営は録音しません。相手にIPアドレスが伝わる場合があります。</p>
+<p>個人情報は話さないでください。音声は暗号化し、必要に応じてCloudflareの中継を使います。運営は録音しません。相手にIPアドレスが伝わる場合があります。</p>
 <p>イヤホン推奨。不快なときは「消音」、違反には「通報・ブロック」を使えます。</p><p id="number"></p>
 <button class="primary" id="accept"></button><button data-close>戻る</button></dialog>
 <dialog class="modal" id="leave"><h2>試合を続けますか？</h2><p id="leaveNotice"></p><button id="stay" data-close>試合に戻る</button><button id="giveup">棄権して退出</button></dialog>
@@ -288,6 +289,7 @@ $("accept").onclick = async () => {
   }
   if (closed) return;
   audio = new BattleAudio({
+    relayServers: () => connection.relayServers(),
     allowChat: privateChat(),
     volume: profile.volume / 100,
     signal: (to, desc) =>
@@ -323,7 +325,15 @@ $("accept").onclick = async () => {
   connection.onmessage = ({ data }) => {
     if (closed) return;
     if (data.startsWith("rtc ")) {
-      if (!reporting) audio.receive(+data[4], JSON.parse(data.slice(6)));
+      if (!reporting) {
+        let message;
+        try {
+          message = JSON.parse(data.slice(6));
+        } catch {
+          return;
+        }
+        audio.receive(+data[4], message);
+      }
       return;
     }
     onEvent(JSON.parse(data));
@@ -377,6 +387,7 @@ function finish(reason) {
     "voice",
     "listen",
     "mic",
+    "retryVoice",
   ])
     show(id, false);
   show("actions", true);
@@ -433,6 +444,10 @@ async function requestMic() {
   }
 }
 $("mic").onclick = requestMic;
+$("retryVoice").onclick = () => {
+  if (closed || !paired || judge || !audio.retryable) return;
+  audio.retry();
+};
 function refreshPeers() {
   show(
     "listen",
@@ -466,6 +481,13 @@ $("mute").onclick = () => {
 function refreshMic() {
   if (closed || !paired || judge || reporting || !audio) return;
   const talk = phase === "room" || phase === "over";
+  if (talk && ready && !audio.connected) {
+    ready = false;
+    connection.send("unready");
+  }
+  const retry = talk && audio.retryable && audio.hasMic;
+  show("retryVoice", retry);
+  show("ready", talk && !retry && !ready);
   set("mic", privateChat() ? "マイクを許可して通話" : "対戦用マイクを許可");
   show("mic", talk && !requesting && !audio.hasMic);
   show("voice", phase !== "vote");
@@ -475,26 +497,22 @@ function refreshMic() {
   const counting = audio.elapsed < 240 / track.bpm;
   const performing =
     phase === "turn" && role === turn % 2 && !counting && !audio.finished;
-  let msg = requesting
-    ? "マイクを確認中…"
-    : !audio.hasMic
-      ? "マイク未接続"
-      : !audio.connected
-        ? "音声を接続中…"
-        : audio.muted || document.hidden
-          ? "ミュート中"
-          : talk
-            ? !privateChat()
-              ? "マイクOFF"
-              : audio.talking
-                ? "2人で通話中"
-                : "通話を準備中…"
-            : performing
-              ? "マイクON"
-              : counting && role === turn % 2 && phase === "turn"
-                ? "合図のあとマイクON"
-                : "マイクOFF";
-  set("micStatus", msg);
+  function micStatus() {
+    if (requesting) return "マイクを確認中…";
+    if (!audio.hasMic) return "マイク未接続";
+    if (retry) return "音声が未接続です";
+    if (!audio.connected)
+      return audio.reconnecting ? "音声を再接続中…" : "音声を接続中…";
+    if (audio.muted || document.hidden) return "ミュート中";
+    if (talk && privateChat())
+      return audio.talking ? "2人で通話中" : "通話を準備中…";
+    if (performing) return "マイクON";
+    if (counting && role === turn % 2 && phase === "turn")
+      return "合図のあとマイクON";
+    return "マイクOFF";
+  }
+  const msg = micStatus();
+  if ($("micStatus").textContent !== msg) set("micStatus", msg);
   $("voice").classList.toggle(
     "sending",
     !audio.muted &&
@@ -503,20 +521,21 @@ function refreshMic() {
       (audio.talking || performing),
   );
   $("ready").disabled = ready || !loaded || !audio.hasMic || !audio.connected;
-  set(
-    "note",
-    !loaded
-      ? "ビートを読み込み中…"
-      : permissionError
-        ? "マイクへのアクセスを許可して再試行してください。"
-        : phase === "turn"
-          ? "自分の8小節だけ声が届きます。"
-          : talk
-            ? privateChat()
-              ? "試合前後の通話は2人だけに聞こえます。"
-              : "自分の8小節以外は声が届きません。"
-            : "",
-  );
+  let note = "";
+  if (!loaded) note = "ビートを読み込み中…";
+  else if (permissionError)
+    note = "マイクへのアクセスを許可して再試行してください。";
+  else if (retry)
+    note =
+      "同じ部屋でつなぎ直せます。繰り返す場合はWi-Fiとモバイル通信を切り替えてください。";
+  else if (talk && audio.hasMic && !audio.connected)
+    note = "音声がつながるまで、画面を開いたままお待ちください。";
+  else if (phase === "turn") note = "自分の8小節だけ声が届きます。";
+  else if (talk)
+    note = privateChat()
+      ? "試合前後の通話は2人だけに聞こえます。"
+      : "自分の8小節以外は声が届きません。";
+  if ($("note").textContent !== note) set("note", note);
 }
 $("ready").onclick = () => {
   if (!audio.hasMic || !audio.connected || !loaded || ready) return;
@@ -595,7 +614,7 @@ function onEvent(m) {
   const firstPair = !paired;
   paired = true;
   if (firstPair) {
-    audio.room(role, judged);
+    audio.room(role, judged, m.ice);
     if (closed) return;
     try {
       track = checkTrack(m.track);
@@ -615,7 +634,7 @@ function onEvent(m) {
         if (!closed)
           finish("ビートを読み込めませんでした。再度お試しください。");
       });
-  } else if (phase === "room") audio.room(role, judged);
+  } else if (phase === "room") audio.room(role, judged, m.ice);
   set("role", judge ? "審査員" : role ? "MC 02　/　後攻" : "MC 01　/　先攻");
   set(
     "exit",

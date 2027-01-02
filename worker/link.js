@@ -34,9 +34,33 @@ export class MatchLink {
   forfeit() {
     this.close("forfeit");
   }
+  // A single short-lived set covers both the opponent and the judge. Never
+  // put credentials in the signalling log, persistent storage or the URL.
+  relayServers() {
+    if (this.readyState !== 1) return Promise.resolve([]);
+    if (this.relay && Date.now() < this.relayUntil) return this.relay;
+    this.relayUntil = Date.now() + 8000;
+    this.relay = fetch("/ice", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sid: this.sid }),
+      signal: AbortSignal.timeout(3200),
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!Array.isArray(data?.iceServers) || !data.iceServers.length)
+          return [];
+        this.relayUntil = Date.now() + 12 * 60000;
+        return data.iceServers;
+      })
+      .catch(() => []);
+    return this.relay;
+  }
   close(reason = "bye") {
     if (this.readyState !== 1) return;
     this.readyState = 3;
+    this.relay = null;
     clearTimeout(this.timer);
     this.request(
       { cmds: [reason], ack: this.ack, seq: this.seq + 1 },
@@ -50,7 +74,7 @@ export class MatchLink {
       body: JSON.stringify({
         sid: this.sid,
         ...batch,
-        ...(batch.seq === 1 ? { consent: this.consent, flow: 1 } : {}),
+        ...(batch.seq === 1 ? { consent: this.consent, flow: 1, ice: 1 } : {}),
       }),
       keepalive,
       signal: keepalive ? undefined : AbortSignal.timeout(8000),
@@ -63,11 +87,20 @@ export class MatchLink {
     this.busy = true;
     let delay = 850;
     try {
-      this.batch ??= {
-        cmds: this.queue.splice(0, 12),
-        ack: this.ack,
-        seq: ++this.seq,
-      };
+      if (!this.batch) {
+        // Several full descriptions and late candidates can be ready at
+        // once. Keep the serialized request below the Worker's 32 kB cap.
+        const cmds = [];
+        let bytes = 0;
+        while (this.queue.length && cmds.length < 12) {
+          bytes += new TextEncoder().encode(
+            JSON.stringify(this.queue[0]),
+          ).length;
+          if (cmds.length && bytes > 30000) break;
+          cmds.push(this.queue.shift());
+        }
+        this.batch = { cmds, ack: this.ack, seq: ++this.seq };
+      }
       const t = Date.now(),
         msg = await this.request(this.batch);
       this.batch = null;
